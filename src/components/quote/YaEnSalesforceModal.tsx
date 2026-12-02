@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink } from 'lucide-react';
 import { urlRegistroSf } from '../../lib/sfEnvios';
+import { fechaHoraCorta } from '../../lib/auditFormat';
 
 interface Props {
   opportunityId: string;
@@ -8,14 +9,6 @@ interface Props {
   sentAt?: string;
   instanceUrl?: string | null;
   onClose: () => void;
-}
-
-function formatearFecha(iso?: string): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return null;
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 function RenglonId({ etiqueta, valor, instanceUrl }: { etiqueta: string; valor?: string; instanceUrl?: string | null }) {
@@ -69,7 +62,7 @@ function RenglonId({ etiqueta, valor, instanceUrl }: { etiqueta: string; valor?:
 }
 
 export default function YaEnSalesforceModal({ opportunityId, quoteId, sentAt, instanceUrl, onClose }: Props) {
-  const fecha = formatearFecha(sentAt);
+  const fecha = fechaHoraCorta(sentAt);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>

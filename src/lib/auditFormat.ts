@@ -22,6 +22,15 @@ const THRESHOLDS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['year', Infinity],
 ];
 
+/** dd/mm/aaaa hh:mm en hora local, o null si la fecha no es válida. */
+export function fechaHoraCorta(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function formatAuditDate(iso: string | null): string {
   if (!iso) return '—';
   try {

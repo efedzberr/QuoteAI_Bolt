@@ -8,6 +8,7 @@ export interface Permissions {
   fullName: string | null;
   verInventario: boolean;
   verInfoSalesforce: boolean;
+  crearSqJde: boolean;
   perfil: string | null;
   rol: string | null;
   verTodosDatos: boolean;
@@ -43,20 +44,23 @@ export function usePermissions(): Permissions {
   const [p, setP] = useState<MisPermisos>(EMPTY);
   const [verInventarioUsuario, setVerInventarioUsuario] = useState(false);
   const [verInfoSalesforce, setVerInfoSalesforce] = useState(false);
+  const [crearSqJde, setCrearSqJde] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { setLoading(false); return; }
-    const [{ data: perms, error }, { data: perm }, { data: infoSf }] = await Promise.all([
+    const [{ data: perms, error }, { data: perm }, { data: infoSf }, { data: sqJde }] = await Promise.all([
       supabase.rpc('mis_permisos'),
       supabase.from('user_permissions').select('ver_inventario').eq('user_id', user.id).maybeSingle(),
       supabase.rpc('puede_ver_info_salesforce'),
+      supabase.rpc('puede_crear_sq_jde'),
     ]);
     if (error) console.error('[usePermissions] mis_permisos error:', error);
     setP(perms ? { ...EMPTY, ...(perms as MisPermisos) } : EMPTY);
     setVerInventarioUsuario(perm?.ver_inventario === true);
     setVerInfoSalesforce(infoSf === true);
+    setCrearSqJde(sqJde === true);
     setLoading(false);
   }, []);
 
@@ -77,6 +81,7 @@ export function usePermissions(): Permissions {
     fullName: p.full_name,
     verInventario: INVENTARIO_HABILITADO && (p.ver_inventario || verInventarioUsuario),
     verInfoSalesforce,
+    crearSqJde,
     perfil: p.perfil,
     rol: p.rol,
     verTodosDatos: p.ver_todos_datos,

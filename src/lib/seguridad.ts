@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 
 export type ObjetoSeguridad = 'cotizaciones' | 'productos_nuevos' | 'grupos' | 'precio_grupo' | 'aprendizaje' | 'unidades';
 export type AccionObjeto = 'leer' | 'crear' | 'editar' | 'eliminar';
-export type PermisoSistema = 'ver_todos_datos' | 'modificar_todos_datos' | 'administrar_usuarios' | 'administrar_configuracion' | 'ver_inventario' | 'ver_info_salesforce';
+export type PermisoSistema = 'ver_todos_datos' | 'modificar_todos_datos' | 'administrar_usuarios' | 'administrar_configuracion' | 'ver_inventario' | 'ver_info_salesforce' | 'crear_sq_jde';
 
 export const OBJETOS: { id: ObjetoSeguridad; label: string; hint: string }[] = [
   { id: 'cotizaciones', label: 'Cotizaciones', hint: 'Solicitudes, matching, validación y PDF' },
@@ -27,6 +27,7 @@ export const PERMISOS_SISTEMA: { id: PermisoSistema; label: string; hint: string
   { id: 'administrar_configuracion', label: 'Administrar configuración general', hint: 'Puede cambiar los ajustes generales del sistema.' },
   { id: 'ver_inventario', label: 'Ver inventario', hint: 'Muestra la casilla «Mostrar inventario» en Validar productos (disponibilidad y almacenes).' },
   { id: 'ver_info_salesforce', label: 'Ver información Salesforce', hint: 'Muestra el botón «+ Información Salesforce» en Validar productos (cómo llega la oportunidad a Salesforce).' },
+  { id: 'crear_sq_jde', label: 'Crear SQ en JD Edwards', hint: 'Muestra el botón «Crear SQ en JDE» en la pantalla del PDF (crea la orden de venta en JD Edwards).' },
 ];
 
 export interface Perfil {
@@ -40,6 +41,7 @@ export interface Perfil {
   administrar_configuracion: boolean;
   ver_inventario: boolean;
   ver_info_salesforce: boolean;
+  crear_sq_jde: boolean;
   created_at: string;
   updated_at: string;
 }

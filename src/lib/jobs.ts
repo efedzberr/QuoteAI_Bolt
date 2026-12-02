@@ -41,6 +41,15 @@ export interface Job {
   tc_fuente?: string | null;
   tc_fecha?: string | null;
   tc_fijado_at?: string | null;
+  reabierta_at?: string | null;
+  jde_order_status?: 'enviando' | 'enviado' | 'error' | 'incierto' | null;
+  jde_order_number?: string | null;
+  jde_order_ambiente?: 'mock' | 'pruebas' | 'produccion' | null;
+  jde_order_sent_at?: string | null;
+  jde_historial?: {
+    fecha: string; ambiente: string; usuario: string | null; estado: string;
+    numero: string | null; orden_anterior: string | null; partidas: number; total: number;
+  }[] | null;
 }
 
 export async function reassignJobOwner(jobId: string, ownerId: string): Promise<boolean> {

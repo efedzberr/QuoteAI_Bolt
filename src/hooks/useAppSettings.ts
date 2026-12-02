@@ -14,6 +14,7 @@ export interface AppSettings {
   sfInstanceUrl: string | null;
   tcAutoHabilitado: boolean;
   tcUmbralAvisoPct: number;
+  jdeComprasEmail: string | null;
   loading: boolean;
   refresh: () => Promise<void>;
 }
@@ -30,6 +31,7 @@ const DEFAULTS = {
   sfInstanceUrl: null as string | null,
   tcAutoHabilitado: true,
   tcUmbralAvisoPct: 0.5,
+  jdeComprasEmail: null as string | null,
 };
 
 export function useAppSettings(): AppSettings {
@@ -59,6 +61,7 @@ export function useAppSettings(): AppSettings {
       sfInstanceUrl: data.sf_instance_url ?? null,
       tcAutoHabilitado: data.tc_auto_habilitado !== false,
       tcUmbralAvisoPct: Number(data.tc_umbral_aviso_pct ?? 0.5),
+      jdeComprasEmail: data.jde_compras_email ?? null,
       loading: false,
     });
   }, []);

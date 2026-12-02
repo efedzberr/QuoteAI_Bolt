@@ -8,6 +8,8 @@ import type { QuoteData } from '../types/quote';
 import { useAppSettings } from '../hooks/useAppSettings';
 import { useCatalogoPdf, useDatosPdf } from '../lib/pdf/pdfCotizacion';
 import { subtotalEnMoneda, formatoImporte } from '../lib/monedas';
+import { usePermissions } from '../hooks/usePermissions';
+import BotonSqJde from './quote/BotonSqJde';
 
 interface PDFPreviewScreenProps {
   quoteData: QuoteData;
@@ -28,6 +30,7 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
   const fileName = buildFileName(quoteData);
   const { pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig, loading: cargandoPlantilla } = useAppSettings();
   const datosPdf = useDatosPdf(quoteData.quoteReference);
+  const { crearSqJde } = usePermissions();
 
   useEffect(() => {
     const timer = setTimeout(() => setViewerReady(true), 2000);
@@ -85,6 +88,8 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
                 Total c/IVA: <span className="font-bold text-gray-900">{formatoImporte(total, monedaBarra)}</span>
               </span>
             </div>
+
+            {crearSqJde && <BotonSqJde referencia={quoteData.quoteReference} />}
 
             {cargandoDatos ? (
               <button

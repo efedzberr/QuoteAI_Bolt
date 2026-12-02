@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { Upload, Trash2, Save, Loader2, Image as ImageIcon, Percent } from 'lucide-react';
+import { Upload, Trash2, Save, Loader2, Image as ImageIcon, Percent, Mail } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAppSettings } from '../../hooks/useAppSettings';
+import { separarCorreos } from '../../lib/correos';
 
 // El logo del PDF se configura en Ajustes > PDF de cotización (PdfConfigTab), junto con su alineación.
 
@@ -29,6 +30,9 @@ export default function GeneralSettingsTab() {
 
   const [savingAppLogo, setSavingAppLogo] = useState(false);
   const [savingThreshold, setSavingThreshold] = useState(false);
+  const [comprasEmail, setComprasEmail] = useState('');
+  const [comprasError, setComprasError] = useState<string | null>(null);
+  const [savingCompras, setSavingCompras] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const appFileRef = useRef<HTMLInputElement>(null);
@@ -40,6 +44,10 @@ export default function GeneralSettingsTab() {
       setThresholdPct(Math.round(settings.confidenceThreshold * 100));
     }
   }, [settings.loading, settings.appLogoWidthPx, settings.appLogoHeightPx, settings.confidenceThreshold]);
+
+  useEffect(() => {
+    if (!settings.loading) setComprasEmail(settings.jdeComprasEmail || '');
+  }, [settings.loading, settings.jdeComprasEmail]);
 
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message });
@@ -130,6 +138,30 @@ export default function GeneralSettingsTab() {
       showToast('error', `Error: ${mensajeDe(e)}`);
     } finally {
       setSavingThreshold(false);
+    }
+  };
+
+  const saveComprasEmail = async () => {
+    const correos = separarCorreos(comprasEmail);
+    if (!correos) {
+      setComprasError('Cada correo debe tener el formato algo@dominio.ext. Separa varios con coma.');
+      return;
+    }
+    setComprasError(null);
+    setSavingCompras(true);
+    try {
+      const valor = correos.join(', ');
+      const { error } = await supabase
+        .from('app_settings')
+        .update({ jde_compras_email: valor || null, updated_at: new Date().toISOString() })
+        .eq('id', 1);
+      if (error) throw error;
+      await settings.refresh();
+      showToast('success', 'Correo de Compras guardado');
+    } catch (e) {
+      showToast('error', `Error: ${mensajeDe(e)}`);
+    } finally {
+      setSavingCompras(false);
     }
   };
 
@@ -275,6 +307,37 @@ export default function GeneralSettingsTab() {
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1E3A5F] text-white font-semibold rounded-lg hover:bg-[#2a4d7f] transition-colors disabled:opacity-50"
           >
             {savingThreshold ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            Guardar
+          </button>
+        </section>
+
+        <section className="bg-white rounded-xl shadow-sm border border-gray-200 p-8">
+          <div className="flex items-start gap-3 mb-1">
+            <Mail className="w-5 h-5 text-[#0176D3] mt-1" />
+            <h2 className="text-xl font-bold text-gray-900">Correo de Compras (JD Edwards)</h2>
+          </div>
+          <p className="text-sm text-gray-500 mb-6 ml-8">
+            Destinatario sugerido cuando un ejecutivo envía a Compras los productos que faltan dar de alta en JD Edwards. El ejecutivo puede cambiarlo al enviar. Varios correos separados por coma.
+          </p>
+
+          <div className="mb-4">
+            <input
+              type="text"
+              value={comprasEmail}
+              onChange={(e) => { setComprasEmail(e.target.value); setComprasError(null); }}
+              placeholder="compras@empresa.com"
+              aria-label="Correo de Compras"
+              className={`w-full max-w-xl px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#00A99D] ${comprasError ? 'border-red-400' : 'border-gray-300'}`}
+            />
+            {comprasError && <p className="text-sm text-red-600 mt-2">{comprasError}</p>}
+          </div>
+
+          <button
+            onClick={saveComprasEmail}
+            disabled={savingCompras}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1E3A5F] text-white font-semibold rounded-lg hover:bg-[#2a4d7f] transition-colors disabled:opacity-50"
+          >
+            {savingCompras ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             Guardar
           </button>
         </section>
