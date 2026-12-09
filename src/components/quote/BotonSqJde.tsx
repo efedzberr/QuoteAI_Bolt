@@ -9,11 +9,16 @@ import AvisoSqJdeModal from './AvisoSqJdeModal';
 
 interface Props {
   referencia: string;
+  /** El perfil del usuario tiene el permiso «Crear SQ en JD Edwards». Sin él, el botón se ve pero no se puede usar. */
+  conPermiso: boolean;
+  /** Los permisos todavía se están leyendo. */
+  cargandoPermisos: boolean;
 }
 
 type Modal =
   | { tipo: 'pendientes' | 'confirmar' | 'existente'; r: RespuestaJde }
-  | { tipo: 'aviso'; r: RespuestaJde; tono: 'ambar' | 'rojo'; titulo: string };
+  | { tipo: 'aviso'; r: RespuestaJde; tono: 'ambar' | 'rojo'; titulo: string }
+  | { tipo: 'motivo'; titulo: string; mensaje: string; errores: string[] };
 
 const INTENTOS_PDF = 4;
 const ESPERA_PDF_MS = 1500;
@@ -31,7 +36,7 @@ function modalPara(r: RespuestaJde): Modal {
   }
 }
 
-export default function BotonSqJde({ referencia }: Props) {
+export default function BotonSqJde({ referencia, conPermiso, cargandoPermisos }: Props) {
   const [job, setJob] = useState<Job | null>(null);
   const [cargando, setCargando] = useState(true);
   const [revisando, setRevisando] = useState(false);
@@ -71,10 +76,37 @@ export default function BotonSqJde({ referencia }: Props) {
   const creandoAqui = sqJdeEnCurso.has(referencia);
   const incierto = job?.jde_order_status === 'incierto';
 
-  const activo = !cargando && listo && !enviandoServidor && !revisando && !creandoAqui;
+  // Ocupado: no admite clic. Fuera de eso el botón SIEMPRE admite clic; si no se puede usar, explica por qué.
+  const ocupado = cargando || cargandoPermisos || enviandoServidor || revisando || creandoAqui;
+  const activo = !ocupado && conPermiso && listo;
+
+  const faltantes: string[] = [];
+  if (job && job.status !== 'pdf_generado') faltantes.push('Generar el PDF de la cotización ya validada.');
+  if (job && !job.sf_opportunity_id) faltantes.push('Enviar la cotización a Salesforce.');
+  if (job && job.sf_sync_pendiente) faltantes.push('Actualizar en Salesforce los cambios pendientes de la cotización.');
 
   const clic = async () => {
-    if (!activo) return;
+    if (ocupado) return;
+    if (!conPermiso) {
+      setModal({
+        tipo: 'motivo',
+        titulo: 'No tienes permiso para crear la SQ',
+        mensaje: 'Tu perfil no incluye el permiso «Crear SQ en JD Edwards». Solicítalo a tu administrador.',
+        errores: [],
+      });
+      return;
+    }
+    if (!listo) {
+      setModal({
+        tipo: 'motivo',
+        titulo: 'La cotización todavía no se puede enviar a JD Edwards',
+        mensaje: faltantes.length > 0
+          ? 'Para crear la SQ falta:'
+          : 'La cotización debe estar validada, enviada a Salesforce y con su PDF generado.',
+        errores: faltantes,
+      });
+      return;
+    }
     setRevisando(true);
     const r = await revisarSqJde(referencia);
     if (!montado.current) return;
@@ -103,11 +135,15 @@ export default function BotonSqJde({ referencia }: Props) {
     colores = 'bg-[#DEF5E5] text-[#2E844A] hover:bg-[#CBEFD6]';
   }
 
-  const titulo = !cargando && !listo
-    ? (job?.sf_sync_pendiente
-      ? 'La cotización tiene cambios que todavía no se actualizan en Salesforce.'
-      : 'La cotización debe estar validada, enviada a Salesforce y con su PDF generado.')
-    : undefined;
+  const titulo = ocupado
+    ? undefined
+    : !conPermiso
+      ? 'Tu perfil no tiene el permiso «Crear SQ en JD Edwards». Haz clic para ver el detalle.'
+      : !listo
+        ? (job?.sf_sync_pendiente
+          ? 'La cotización tiene cambios que todavía no se actualizan en Salesforce. Haz clic para ver el detalle.'
+          : 'La cotización debe estar validada, enviada a Salesforce y con su PDF generado. Haz clic para ver el detalle.')
+        : undefined;
 
   const deshabilitadoVisual = !activo && !girando;
 
@@ -115,11 +151,12 @@ export default function BotonSqJde({ referencia }: Props) {
     <>
       <button
         onClick={clic}
-        disabled={!activo}
+        disabled={ocupado}
+        aria-disabled={!activo}
         title={titulo}
         className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-lg font-semibold text-sm transition-all ${
           deshabilitadoVisual
-            ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+            ? `bg-gray-300 text-gray-500 ${ocupado ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-gray-400 hover:text-gray-700'}`
             : girando
               ? 'bg-[#0176D3] text-white cursor-wait opacity-80'
               : `${colores} hover:shadow-lg active:scale-[0.98]`
@@ -137,6 +174,9 @@ export default function BotonSqJde({ referencia }: Props) {
       )}
       {modal?.tipo === 'existente' && (
         <SqJdeExistenteModal respuesta={modal.r} historial={job?.jde_historial} onClose={cerrar} />
+      )}
+      {modal?.tipo === 'motivo' && (
+        <AvisoSqJdeModal tono="ambar" titulo={modal.titulo} message={modal.mensaje} errores={modal.errores} onClose={cerrar} />
       )}
       {modal?.tipo === 'aviso' && (
         <AvisoSqJdeModal tono={modal.tono} titulo={modal.titulo} message={modal.r.message} errores={modal.r.errores} onClose={cerrar} />

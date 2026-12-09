@@ -27,7 +27,7 @@ export const PERMISOS_SISTEMA: { id: PermisoSistema; label: string; hint: string
   { id: 'administrar_configuracion', label: 'Administrar configuración general', hint: 'Puede cambiar los ajustes generales del sistema.' },
   { id: 'ver_inventario', label: 'Ver inventario', hint: 'Muestra la casilla «Mostrar inventario» en Validar productos (disponibilidad y almacenes).' },
   { id: 'ver_info_salesforce', label: 'Ver información Salesforce', hint: 'Muestra el botón «+ Información Salesforce» en Validar productos (cómo llega la oportunidad a Salesforce).' },
-  { id: 'crear_sq_jde', label: 'Crear SQ en JD Edwards', hint: 'Muestra el botón «Crear SQ en JDE» en la pantalla del PDF (crea la orden de venta en JD Edwards).' },
+  { id: 'crear_sq_jde', label: 'Crear SQ en JD Edwards', hint: 'Permite usar el botón «Crear SQ en JDE» de la pantalla del PDF (crea la orden de venta en JD Edwards). El botón lo ven todos los usuarios; sin este permiso aparece en gris.' },
 ];
 
 export interface Perfil {

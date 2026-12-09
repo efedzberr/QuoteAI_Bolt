@@ -30,7 +30,7 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
   const fileName = buildFileName(quoteData);
   const { pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig, loading: cargandoPlantilla } = useAppSettings();
   const datosPdf = useDatosPdf(quoteData.quoteReference);
-  const { crearSqJde } = usePermissions();
+  const { crearSqJde, loading: cargandoPermisos } = usePermissions();
 
   useEffect(() => {
     const timer = setTimeout(() => setViewerReady(true), 2000);
@@ -89,7 +89,7 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
               </span>
             </div>
 
-            {crearSqJde && <BotonSqJde referencia={quoteData.quoteReference} />}
+            <BotonSqJde referencia={quoteData.quoteReference} conPermiso={crearSqJde} cargandoPermisos={cargandoPermisos} />
 
             {cargandoDatos ? (
               <button
