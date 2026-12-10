@@ -89,7 +89,7 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
               </span>
             </div>
 
-            <BotonSqJde referencia={quoteData.quoteReference} conPermiso={crearSqJde} cargandoPermisos={cargandoPermisos} />
+            <BotonSqJde referencia={quoteData.quoteReference} quoteData={quoteData} conPermiso={crearSqJde} cargandoPermisos={cargandoPermisos} />
 
             {cargandoDatos ? (
               <button

@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Send } from 'lucide-react';
 import { getJobByReferencia, type Job } from '../../lib/jobs';
+import type { QuoteData } from '../../types/quote';
 import { revisarSqJde, sqJdeEnCurso, type RespuestaJde } from '../../lib/jdeSq';
 import ProductosPendientesJdeModal from './ProductosPendientesJdeModal';
 import ConfirmarSqJdeModal from './ConfirmarSqJdeModal';
 import SqJdeExistenteModal from './SqJdeExistenteModal';
 import AvisoSqJdeModal from './AvisoSqJdeModal';
+import PrepararSqJdeModal from './PrepararSqJdeModal';
 
 interface Props {
   referencia: string;
+  /** La cotización que se está viendo en el PDF (sus partidas se usan si hay que enviarla a Salesforce desde aquí). */
+  quoteData: QuoteData;
   /** El perfil del usuario tiene el permiso «Crear SQ en JD Edwards». Sin él, el botón se ve pero no se puede usar. */
   conPermiso: boolean;
   /** Los permisos todavía se están leyendo. */
@@ -18,7 +22,8 @@ interface Props {
 type Modal =
   | { tipo: 'pendientes' | 'confirmar' | 'existente'; r: RespuestaJde }
   | { tipo: 'aviso'; r: RespuestaJde; tono: 'ambar' | 'rojo'; titulo: string }
-  | { tipo: 'motivo'; titulo: string; mensaje: string; errores: string[] };
+  | { tipo: 'motivo'; titulo: string; mensaje: string }
+  | { tipo: 'preparar' };
 
 const INTENTOS_PDF = 4;
 const ESPERA_PDF_MS = 1500;
@@ -36,7 +41,7 @@ function modalPara(r: RespuestaJde): Modal {
   }
 }
 
-export default function BotonSqJde({ referencia, conPermiso, cargandoPermisos }: Props) {
+export default function BotonSqJde({ referencia, quoteData, conPermiso, cargandoPermisos }: Props) {
   const [job, setJob] = useState<Job | null>(null);
   const [cargando, setCargando] = useState(true);
   const [revisando, setRevisando] = useState(false);
@@ -76,14 +81,18 @@ export default function BotonSqJde({ referencia, conPermiso, cargandoPermisos }:
   const creandoAqui = sqJdeEnCurso.has(referencia);
   const incierto = job?.jde_order_status === 'incierto';
 
-  // Ocupado: no admite clic. Fuera de eso el botón SIEMPRE admite clic; si no se puede usar, explica por qué.
+  // Ocupado: no admite clic. Fuera de eso el botón SIEMPRE admite clic; si no se puede usar, explica por qué o ayuda a resolverlo.
   const ocupado = cargando || cargandoPermisos || enviandoServidor || revisando || creandoAqui;
   const activo = !ocupado && conPermiso && listo;
 
-  const faltantes: string[] = [];
-  if (job && job.status !== 'pdf_generado') faltantes.push('Generar el PDF de la cotización ya validada.');
-  if (job && !job.sf_opportunity_id) faltantes.push('Enviar la cotización a Salesforce.');
-  if (job && job.sf_sync_pendiente) faltantes.push('Actualizar en Salesforce los cambios pendientes de la cotización.');
+  // Revisión en Railway (no envía nada): productos, datos de la orden y duplicados
+  const revisar = async () => {
+    setRevisando(true);
+    const r = await revisarSqJde(referencia);
+    if (!montado.current) return;
+    setRevisando(false);
+    setModal(modalPara(r));
+  };
 
   const clic = async () => {
     if (ocupado) return;
@@ -92,26 +101,28 @@ export default function BotonSqJde({ referencia, conPermiso, cargandoPermisos }:
         tipo: 'motivo',
         titulo: 'No tienes permiso para crear la SQ',
         mensaje: 'Tu perfil no incluye el permiso «Crear SQ en JD Edwards». Solicítalo a tu administrador.',
-        errores: [],
       });
       return;
     }
-    if (!listo) {
+    if (!job) {
       setModal({
         tipo: 'motivo',
-        titulo: 'La cotización todavía no se puede enviar a JD Edwards',
-        mensaje: faltantes.length > 0
-          ? 'Para crear la SQ falta:'
-          : 'La cotización debe estar validada, enviada a Salesforce y con su PDF generado.',
-        errores: faltantes,
+        titulo: 'No se pudo leer la cotización',
+        mensaje: 'Cierra este aviso y vuelve a intentar. Si continúa, regresa a Validar productos y genera el PDF de nuevo.',
       });
       return;
     }
-    setRevisando(true);
-    const r = await revisarSqJde(referencia);
-    if (!montado.current) return;
-    setRevisando(false);
-    setModal(modalPara(r));
+    // Con permiso y algo pendiente: se resuelve aquí mismo, sin salir de la pantalla del PDF
+    if (!listo) {
+      setModal({ tipo: 'preparar' });
+      return;
+    }
+    await revisar();
+  };
+
+  const continuarTrasPreparar = () => {
+    setModal(null);
+    void revisar();
   };
 
   const cerrar = () => { setModal(null); recargarJob(); };
@@ -141,8 +152,8 @@ export default function BotonSqJde({ referencia, conPermiso, cargandoPermisos }:
       ? 'Tu perfil no tiene el permiso «Crear SQ en JD Edwards». Haz clic para ver el detalle.'
       : !listo
         ? (job?.sf_sync_pendiente
-          ? 'La cotización tiene cambios que todavía no se actualizan en Salesforce. Haz clic para ver el detalle.'
-          : 'La cotización debe estar validada, enviada a Salesforce y con su PDF generado. Haz clic para ver el detalle.')
+          ? 'La cotización tiene cambios que todavía no se actualizan en Salesforce. Haz clic para resolverlo aquí.'
+          : 'A la cotización le falta algo para crear la SQ. Haz clic para ver qué falta y resolverlo aquí.')
         : undefined;
 
   const deshabilitadoVisual = !activo && !girando;
@@ -176,7 +187,10 @@ export default function BotonSqJde({ referencia, conPermiso, cargandoPermisos }:
         <SqJdeExistenteModal respuesta={modal.r} historial={job?.jde_historial} onClose={cerrar} />
       )}
       {modal?.tipo === 'motivo' && (
-        <AvisoSqJdeModal tono="ambar" titulo={modal.titulo} message={modal.mensaje} errores={modal.errores} onClose={cerrar} />
+        <AvisoSqJdeModal tono="ambar" titulo={modal.titulo} message={modal.mensaje} onClose={cerrar} />
+      )}
+      {modal?.tipo === 'preparar' && job && (
+        <PrepararSqJdeModal job={job} quoteData={quoteData} onRecargar={recargarJob} onClose={cerrar} onContinuar={continuarTrasPreparar} />
       )}
       {modal?.tipo === 'aviso' && (
         <AvisoSqJdeModal tono={modal.tono} titulo={modal.titulo} message={modal.r.message} errores={modal.r.errores} onClose={cerrar} />

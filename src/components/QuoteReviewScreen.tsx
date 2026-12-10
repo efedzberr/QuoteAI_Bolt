@@ -1,15 +1,12 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Bug, PlusCircle, CloudOff, Check, Send, ShieldCheck, SquarePen as PenSquare, RefreshCw, Warehouse, Pencil, Lock, Plus, Minus, Cloud, Loader2, Coins } from 'lucide-react';
-import { pdf } from '@react-pdf/renderer';
 import Header from './Header';
 import QuoteReviewTable from './QuoteReviewTable';
 import type { QuoteLine, EditValues } from './QuoteReviewTable';
 import ProductLookupModal, { type ProductResult } from './ProductLookupModal';
 import { type SearchProduct } from './InlineProductSearch';
 import AddLineModal, { type AddLineResult } from './quote/AddLineModal';
-import QuoteDocument from './pdf/QuoteDocument';
-import { fetchCatalogoPdf, fetchDatosPdf, useDatosPdf } from '../lib/pdf/pdfCotizacion';
-import { codigosCatalogo, usaCatalogo } from '../lib/pdf/pdfLinea';
+import { useDatosPdf } from '../lib/pdf/pdfCotizacion';
 import SolicitudOriginalTable from './quote/SolicitudOriginalTable';
 import ReconocimientoIATable from './quote/ReconocimientoIATable';
 import { normalizeLines } from '../lib/normalizeLines';
@@ -22,14 +19,15 @@ import ComentarioMasivoModal from './quote/ComentarioMasivoModal';
 import BarraAccionesMasivas from './quote/BarraAccionesMasivas';
 import PaginadorLineas from './quote/PaginadorLineas';
 import { ChipsFiltroLineas, FILTROS_LINEAS, type FiltroLineas } from './quote/FiltrosLineas';
-import { updateJobProgreso, updateJobStatus, getJobByReferencia, markJobSentToSalesforce } from '../lib/jobs';
+import { updateJobProgreso, updateJobStatus, getJobByReferencia } from '../lib/jobs';
 import { fetchDisponibilidadArticulos, fijarGrupoCotizacion, type MapaDisponibilidad } from '../lib/disponibilidad';
 import { fetchInventarioArticulos, type InventarioArticulo } from '../lib/inventario';
 import CampoEncabezadoEditable from './quote/CampoEncabezadoEditable';
 import CambiarClienteModal from './quote/CambiarClienteModal';
 import InfoSalesforcePanel from './quote/InfoSalesforcePanel';
 import YaEnSalesforceModal from './quote/YaEnSalesforceModal';
-import { registrarEnvioSf, enviosEnCurso, payloadParaLog, type OrigenEnvioSf, type RegistroEnvioSf } from '../lib/sfEnvios';
+import { enviosEnCurso, type OrigenEnvioSf } from '../lib/sfEnvios';
+import { enviarCotizacionASalesforce } from '../lib/envioSalesforce';
 import { resolverConversionUm, cantidadCatalogoDesdeCliente, esLineaConvertida, unidadesConvertibles, type OpcionUnidadLinea } from '../lib/conversionUm';
 import { aprenderUnidadesIa } from '../lib/unidadesMedida';
 import SelectorMoneda from './quote/SelectorMoneda';
@@ -1237,325 +1235,58 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
     idsPrevios?: { opportunityId: string; quoteId?: string },
   ): Promise<{ ok: boolean; opportunityId?: string; quoteId?: string }> => {
     if (sfSending) return { ok: false };
-    const inicio = Date.now();
     const ref = jobReferencia || activeQuoteData.quoteReference || '';
     if (enviosEnCurso.has(ref)) return { ok: false };
-    enviosEnCurso.add(ref);
 
-    const base: Omit<RegistroEnvioSf, 'resultado' | 'operacion'> = {
-      job_id: jobId ?? null,
-      referencia: ref,
-      nombre_proyecto: proyectoMostrado || null,
-      cliente: clienteMostrado || null,
-      no_cliente: jobNoCliente ?? cuentaVigente?.noCliente ?? null,
-      sf_account_id: cuentaVigente?.id || null,
-      origen,
-      lineas: 0,
-      total: subtotal,
-      productos_nuevos: 0,
-      intentos: 0,
-    };
-    const opportunityIdPrevio = idsPrevios ? idsPrevios.opportunityId : sfSentData?.opportunityId;
-    const quoteIdPrevio = idsPrevios ? idsPrevios.quoteId : sfSentData?.quoteId;
-    const operacionPrevista: 'crear' | 'actualizar' = opportunityIdPrevio ? 'actualizar' : 'crear';
-
-    let productosNuevosCreados = 0;
-    let intentos = 0;
-    let httpStatus: number | null = null;
-    let respuestaCruda: unknown = null;
-    let bodyEnviado: Record<string, unknown> | null = null;
-    let productosEnviados: unknown[] | null = null;
-
-    const registrar = (r: Pick<RegistroEnvioSf, 'resultado' | 'operacion'> & Partial<RegistroEnvioSf>) =>
-      registrarEnvioSf({
-        ...base,
-        duracion_ms: Date.now() - inicio,
-        productos_nuevos: productosNuevosCreados,
-        intentos,
-        http_status: httpStatus,
-        payload_enviado: payloadParaLog(bodyEnviado) ?? (productosEnviados ? { productos: productosEnviados } : null),
-        respuesta_sf: respuestaCruda ?? null,
-        sf_opportunity_id: null,
-        sf_quote_id: null,
-        pdf_adjuntado: null,
-        ...r,
-      });
-
+    setSfSending(true);
+    setSfResult(null);
     try {
-      setSfSending(true);
-      setSfResult(null);
-
-      let hadNewProducts = false;
-
-      // --- STEP 1: Create new products in Salesforce ---
-      setSfSendingPhase('products');
-      try {
-        const newProductLines = lines.filter(
-          (l: any) => !l.ignored && l.badgeType === 'producto_nuevo' && l.matched_product_name
-        );
-
-        if (newProductLines.length > 0) {
-          const uniqueDescs = [...new Set(newProductLines.map((l) => l.matched_product_name!))];
-
-          const { data: pendingProducts } = await supabase
-            .from('productos_nuevos')
-            .select('id, descripcion_corta, codigo, marca, categoria, unidad_medida, precio_unitario')
-            .in('descripcion_corta', uniqueDescs)
-            .eq('sincronizado_sf', false);
-
-          if (pendingProducts && pendingProducts.length > 0) {
-            const seenIds = new Set<string>();
-            const productos = pendingProducts.filter((p) => {
-              if (seenIds.has(p.id)) return false;
-              seenIds.add(p.id);
-              return true;
-            }).map((p) => ({
-              id: p.id,
-              descripcion_corta: p.descripcion_corta,
-              codigo: p.codigo || '',
-              marca: p.marca || '',
-              categoria: p.categoria || '',
-              unidad_medida: p.unidad_medida,
-              precio_unitario: Number(p.precio_unitario),
-            }));
-            productosEnviados = productos;
-
-            const createResp = await fetch('https://quoteai-production.up.railway.app/products/create-in-salesforce', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userEmail: userEmail || null, productos }),
-            });
-            const createData = await createResp.json();
-
-            if (!createData.success) {
-              const mensaje = `No se pudieron crear los productos nuevos en Salesforce: ${createData.message || 'error desconocido'}. No se creo la oportunidad.`;
-              if (origen === 'manual') setSfResult({ success: false, message: mensaje });
-              respuestaCruda = createData;
-              await registrar({ resultado: 'error', fase: 'productos', operacion: operacionPrevista, mensaje });
-              return { ok: false };
-            }
-
-            hadNewProducts = true;
-            productosNuevosCreados = productos.length;
-            if (createData.idsEnviados && createData.idsEnviados.length > 0) {
-              await supabase
-                .from('productos_nuevos')
-                .update({ sincronizado_sf: true })
-                .in('id', createData.idsEnviados);
-            }
-          }
-        }
-      } catch (err: any) {
-        const mensaje = `No se pudieron crear los productos nuevos en Salesforce: ${err.message || 'error de conexion'}. No se creo la oportunidad.`;
-        if (origen === 'manual') setSfResult({ success: false, message: mensaje });
-        await registrar({ resultado: 'error', fase: 'productos', operacion: operacionPrevista, mensaje });
-        return { ok: false };
-      }
-
-      // --- STEP 2: Create opportunity ---
-      setSfSendingPhase('opportunity');
-
-      // If new products were just created, wait 3s for Salesforce to index them
-      if (hadNewProducts) {
-        await new Promise((r) => setTimeout(r, 3000));
-      }
-
-      const validLines = lines
-        .filter((l) => !l.ignored && l.matched_product_code)
-        .map((l) => ({
-          producto_codigo: l.matched_product_code,
-          producto_descripcion: l.matched_product_name,
-          unidad_medida: l.matched_unit_of_measure,
-          cantidad: l.quantity,
-          precio_unitario: l.matched_unit_price,
-          total_linea: (l.quantity || 0) * (l.matched_unit_price || 0),
-        }));
-      base.lineas = validLines.length;
-
-      const body: Record<string, any> = {
+      // La cadena completa vive en src/lib/envioSalesforce.tsx (la comparte la pantalla del PDF)
+      const r = await enviarCotizacionASalesforce({
+        origen,
+        jobReferencia: jobReferencia || null,
+        referenciaRespaldo: activeQuoteData.quoteReference || null,
+        jobId: jobId ?? null,
+        lines,
+        quoteData: activeQuoteData,
+        cliente: clienteMostrado,
+        proyecto: proyectoMostrado,
+        noCliente: jobNoCliente ?? null,
+        cuenta: cuentaVigente,
+        nombreCuentaRespaldo: clienteJob || activeQuoteData.customerName || null,
+        subtotal,
         userEmail: userEmail || null,
-        referencia: jobReferencia || activeQuoteData.quoteReference || null,
-        salesforceAccountId: cuentaVigente?.id || null,
-        noCliente: cuentaVigente?.noCliente || null,
-        ownerId: cuentaVigente?.ownerId || null,
-        accountName: cuentaVigente?.name || clienteJob || activeQuoteData.customerName || null,
-        lineas: validLines,
-        pdfBase64: null,
-        opportunityId: opportunityIdPrevio || null,
-        quoteId: quoteIdPrevio || null,
-        monedaPropuesta: monedaVista,
-        tipoCambioPropuesta: tcVista,
-      };
-      bodyEnviado = body;
-
-      try {
-        const MAX_ATTEMPTS = 3;
-        let lastData: any = null;
-        let succeeded = false;
-
-        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-          intentos = attempt;
-          const resp = await fetch('https://quoteai-production.up.railway.app/quotes/send-to-salesforce', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          });
-          httpStatus = resp.status;
-          lastData = await resp.json();
-          respuestaCruda = lastData;
-
-          if (lastData.success && lastData.salesforce?.success) {
-            succeeded = true;
-            break;
-          }
-
-          const errMsg = (lastData.salesforce?.message || lastData.message || '').toLowerCase();
-          const isProductsNotFound = errMsg.includes('product') && errMsg.includes('not found');
-
-          if (!isProductsNotFound || attempt === MAX_ATTEMPTS) {
-            break;
-          }
-
-          await new Promise((r) => setTimeout(r, 3000));
-        }
-
-        if (succeeded) {
-          const data = lastData;
-          const operacion: string = data.salesforce.operacion || 'creada';
-          const operacionLog: 'crear' | 'actualizar' = data.salesforce.operacion === 'actualizar' ? 'actualizar' : 'crear';
-          const oppId = data.salesforce.opportunityId || '';
-          const qId = data.salesforce.quoteId || '';
-
-          if (jobReferencia && oppId) {
-            await markJobSentToSalesforce(jobReferencia, oppId, qId);
-            setSfSentData({ opportunityId: oppId, quoteId: qId || undefined, sentAt: new Date().toISOString() });
+        moneda: monedaVista,
+        tipoCambio: tcVista,
+        opportunityIdPrevio: idsPrevios ? idsPrevios.opportunityId : sfSentData?.opportunityId,
+        quoteIdPrevio: idsPrevios ? idsPrevios.quoteId : sfSentData?.quoteId,
+        pdfLogoUrl,
+        pdfLogoWidthPx,
+        pdfLogoHeightPx,
+        pdfConfig,
+        datosPdfRespaldo: datosPdf,
+      }, {
+        onFase: (fase) => setSfSendingPhase(fase),
+        onEnviada: ({ opportunityId, quoteId }) => {
+          if (jobReferencia && opportunityId) {
+            setSfSentData({ opportunityId, quoteId: quoteId || undefined, sentAt: new Date().toISOString() });
           }
           setInfoSfRefresh((n) => n + 1);
           setSfSyncPendiente(false);
           setAutoEnvioFallo(false);
+        },
+      });
 
-          // --- STEP 3: Upload PDF ---
-          if (qId) {
-            setSfSendingPhase('pdf');
-            let pdfWarning: string | undefined;
-
-            try {
-              const activeLines = lines.filter((l) => !l.ignored);
-              const pdfQuoteData = { ...activeQuoteData, customerName: clienteMostrado, projectName: proyectoMostrado, lines: activeLines, totalLines: activeLines.length } as any;
-              // Marca, garantía y demás datos del catálogo, solo si alguna columna los usa
-              const catalogo = usaCatalogo(pdfConfig) ? await fetchCatalogoPdf(codigosCatalogo(activeLines)) : {};
-              // Se vuelven a leer: el ejecutivo pudo cambiar el encabezado después de abrir la pantalla
-              const datosVigentes = jobReferencia ? await fetchDatosPdf(jobReferencia) : datosPdf;
-              const blob = await pdf(
-                <QuoteDocument quoteData={pdfQuoteData} pdfLogoUrl={pdfLogoUrl} pdfLogoWidthPx={pdfLogoWidthPx} pdfLogoHeightPx={pdfLogoHeightPx} config={pdfConfig} datos={{ ...datosVigentes, catalogo }} />
-              ).toBlob();
-
-              const MAX_PDF_BYTES = 4 * 1024 * 1024;
-              if (blob.size > MAX_PDF_BYTES) {
-                const sizeMB = (blob.size / (1024 * 1024)).toFixed(1);
-                pdfWarning = `La oportunidad se creo correctamente, pero el PDF pesa ${sizeMB} MB y supera el limite de 4 MB, por lo que no se adjunto.`;
-              } else {
-                const arrayBuffer = await blob.arrayBuffer();
-                const bytes = new Uint8Array(arrayBuffer);
-                let binary = '';
-                for (let i = 0; i < bytes.length; i++) {
-                  binary += String.fromCharCode(bytes[i]);
-                }
-                const pdfBase64 = btoa(binary);
-
-                const uploadResp = await fetch('https://quoteai-production.up.railway.app/quotes/upload-pdf', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ quoteId: qId, pdfBase64 }),
-                });
-                const uploadData = await uploadResp.json();
-
-                if (!uploadData.success) {
-                  if (uploadData.tooLarge) {
-                    pdfWarning = `La oportunidad se creo correctamente, pero el PDF supera el limite de tamano permitido por Salesforce y no se adjunto.`;
-                  } else {
-                    pdfWarning = `La oportunidad se creo correctamente, pero el PDF no se pudo subir: ${uploadData.message || 'error desconocido'}.`;
-                  }
-                }
-              }
-            } catch (pdfErr: any) {
-              pdfWarning = `La oportunidad se creo correctamente, pero el PDF no se pudo subir: ${pdfErr.message || 'error de conexion'}.`;
-            }
-
-            const successMsg = pdfWarning
-              ? pdfWarning
-              : hadNewProducts
-                ? `Productos creados, oportunidad ${operacion} y PDF adjuntado correctamente.`
-                : `Oportunidad ${operacion} y PDF adjuntado correctamente.`;
-
-            if (origen === 'manual') {
-              setSfResult({
-                success: true,
-                message: successMsg,
-                quoteId: qId,
-                opportunityId: oppId,
-                pdfWarning,
-              });
-            }
-            await registrar({
-              resultado: pdfWarning ? 'exito_con_aviso' : 'exito',
-              fase: 'pdf',
-              operacion: operacionLog,
-              mensaje: successMsg,
-              sf_opportunity_id: oppId || null,
-              sf_quote_id: qId,
-              pdf_adjuntado: !pdfWarning,
-            });
-          } else {
-            const mensaje = hadNewProducts
-              ? `Productos creados y oportunidad ${operacion} en Salesforce.`
-              : (data.salesforce.message || `Oportunidad ${operacion} en Salesforce`);
-            if (origen === 'manual') {
-              setSfResult({
-                success: true,
-                message: mensaje,
-                quoteId: qId,
-                opportunityId: oppId,
-              });
-            }
-            await registrar({
-              resultado: 'exito',
-              fase: 'oportunidad',
-              operacion: operacionLog,
-              mensaje,
-              sf_opportunity_id: oppId || null,
-              sf_quote_id: null,
-              pdf_adjuntado: null,
-            });
-          }
-          return { ok: true, opportunityId: oppId, quoteId: qId || undefined };
-        }
-
-        const errMsg = lastData?.salesforce?.message || lastData?.message || 'Error al enviar a Salesforce';
-        if (origen === 'manual') setSfResult({ success: false, message: errMsg });
-        await registrar({
-          resultado: 'error',
-          fase: 'oportunidad',
-          operacion: operacionPrevista,
-          mensaje: errMsg,
-          sf_opportunity_id: lastData?.salesforce?.opportunityId || null,
-          sf_quote_id: lastData?.salesforce?.quoteId || null,
-        });
-        return { ok: false };
-      } catch (err: any) {
-        if (origen === 'manual') setSfResult({ success: false, message: 'No se pudo conectar al servidor. Intenta de nuevo.' });
-        await registrar({
-          resultado: 'error',
-          fase: 'oportunidad',
-          operacion: operacionPrevista,
-          mensaje: 'No se pudo conectar al servidor: ' + (err?.message || 'error de conexión'),
-        });
-        return { ok: false };
+      if (r.omitido) return { ok: false };
+      if (origen === 'manual') {
+        setSfResult(r.ok
+          ? { success: true, message: r.message || '', quoteId: r.quoteId || '', opportunityId: r.opportunityId, pdfWarning: r.pdfWarning }
+          : { success: false, message: r.message || 'Error al enviar a Salesforce' });
       }
+      return r.ok ? { ok: true, opportunityId: r.opportunityId, quoteId: r.quoteId } : { ok: false };
     } finally {
       setSfSending(false);
       setSfSendingPhase(null);
-      enviosEnCurso.delete(ref);
     }
   }, [sfSending, lines, userEmail, jobReferencia, jobId, jobNoCliente, subtotal, activeQuoteData, cuentaVigente, clienteJob, clienteMostrado, proyectoMostrado, sfSentData, pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig, datosPdf, monedaVista, tcVista]);
 
