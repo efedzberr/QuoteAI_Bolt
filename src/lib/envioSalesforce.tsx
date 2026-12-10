@@ -64,7 +64,117 @@ export interface ResultadoEnvioSfPantalla {
   pdfWarning?: string;
 }
 
-/** Cadena completa de envío a Salesforce: productos nuevos → oportunidad/cotización → PDF adjunto. */
+export interface ParametrosPdfSf {
+  quoteId: string;
+  jobReferencia?: string | null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  lines: any[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  quoteData: any;
+  cliente: string;
+  proyecto: string;
+  pdfLogoUrl: string | null;
+  pdfLogoWidthPx: number;
+  pdfLogoHeightPx: number;
+  pdfConfig: PdfConfig;
+  datosPdfRespaldo: DatosPdf;
+}
+
+/**
+ * Arma el PDF de la cotización con los datos vigentes y lo sube a la cotización (Quote) de Salesforce.
+ * Devuelve undefined si se adjuntó, o el aviso de por qué no. NUNCA lanza.
+ * `inicioAviso` es como empieza el aviso ("La oportunidad se creo correctamente, pero el PDF").
+ */
+export async function adjuntarPdfEnSalesforce(p: ParametrosPdfSf, inicioAviso: string): Promise<string | undefined> {
+  try {
+    const activeLines = p.lines.filter((l) => !l.ignored);
+    const pdfQuoteData = { ...p.quoteData, customerName: p.cliente, projectName: p.proyecto, lines: activeLines, totalLines: activeLines.length };
+    // Marca, garantía y demás datos del catálogo, solo si alguna columna los usa
+    const catalogo = usaCatalogo(p.pdfConfig) ? await fetchCatalogoPdf(codigosCatalogo(activeLines)) : {};
+    // Se vuelven a leer: el ejecutivo pudo cambiar el encabezado después de abrir la pantalla
+    const datosVigentes = p.jobReferencia ? await fetchDatosPdf(p.jobReferencia) : p.datosPdfRespaldo;
+    const blob = await pdf(
+      <QuoteDocument quoteData={pdfQuoteData} pdfLogoUrl={p.pdfLogoUrl} pdfLogoWidthPx={p.pdfLogoWidthPx} pdfLogoHeightPx={p.pdfLogoHeightPx} config={p.pdfConfig} datos={{ ...datosVigentes, catalogo }} />
+    ).toBlob();
+
+    const MAX_PDF_BYTES = 4 * 1024 * 1024;
+    if (blob.size > MAX_PDF_BYTES) {
+      const sizeMB = (blob.size / (1024 * 1024)).toFixed(1);
+      return `${inicioAviso} pesa ${sizeMB} MB y supera el limite de 4 MB, por lo que no se adjunto.`;
+    }
+    const arrayBuffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const pdfBase64 = btoa(binary);
+
+    const uploadResp = await fetch(RAILWAY_PDF_SF_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ quoteId: p.quoteId, pdfBase64 }),
+    });
+    const uploadData = await uploadResp.json();
+
+    if (!uploadData.success) {
+      if (uploadData.tooLarge) {
+        return `${inicioAviso} supera el limite de tamano permitido por Salesforce y no se adjunto.`;
+      }
+      return `${inicioAviso} no se pudo subir: ${uploadData.message || 'error desconocido'}.`;
+    }
+    return undefined;
+  } catch (pdfErr) {
+    return `${inicioAviso} no se pudo subir: ${(pdfErr as Error)?.message || 'error de conexion'}.`;
+  }
+}
+
+export interface ParametrosActualizarPdfSf extends ParametrosPdfSf {
+  jobId?: string | null;
+  opportunityId?: string | null;
+  noCliente: string | null;
+  cuentaId?: string | null;
+  subtotal: number;
+  /** Por qué se vuelve a adjuntar (queda en el Monitor Salesforce). */
+  motivo: string;
+}
+
+/**
+ * Vuelve a adjuntar el PDF en Salesforce cuando cambió después del envío (p. ej. ya tiene su SQ de JD Edwards).
+ * Queda registrado en el Monitor Salesforce. NUNCA lanza.
+ */
+export async function actualizarPdfEnSalesforce(p: ParametrosActualizarPdfSf): Promise<{ ok: boolean; message: string }> {
+  const inicio = Date.now();
+  const aviso = await adjuntarPdfEnSalesforce(p, 'El PDF');
+  const mensaje = aviso ? `${p.motivo}: ${aviso}` : `${p.motivo}: PDF actualizado en Salesforce.`;
+  await registrarEnvioSf({
+    job_id: p.jobId ?? null,
+    referencia: p.jobReferencia || '',
+    nombre_proyecto: p.proyecto || null,
+    cliente: p.cliente || null,
+    no_cliente: p.noCliente,
+    sf_account_id: p.cuentaId || null,
+    origen: 'automatico',
+    operacion: 'actualizar',
+    resultado: aviso ? 'error' : 'exito',
+    fase: 'pdf',
+    lineas: p.lines.filter((l) => !l.ignored && l.matched_product_code).length,
+    total: p.subtotal,
+    productos_nuevos: 0,
+    intentos: 1,
+    mensaje,
+    sf_opportunity_id: p.opportunityId || null,
+    sf_quote_id: p.quoteId,
+    pdf_adjuntado: !aviso,
+    duracion_ms: Date.now() - inicio,
+  });
+  return { ok: !aviso, message: aviso || mensaje };
+}
+
+/**
+ * Cadena completa de envío a Salesforce: productos nuevos → oportunidad/cotización → PDF adjunto.
+ * Registra cada intento en el monitor (sf_envios_log). NUNCA lanza: el resultado regresa en el objeto.
+ */
 export async function enviarCotizacionASalesforce(p: ParametrosEnvioSf, avisos: AvisosEnvioSf = {}): Promise<ResultadoEnvioSfPantalla> {
   const inicio = Date.now();
   const { origen, lines, cuenta, userEmail } = p;
@@ -246,42 +356,19 @@ export async function enviarCotizacionASalesforce(p: ParametrosEnvioSf, avisos: 
         // --- PASO 3: PDF adjunto ---
         if (qId) {
           avisos.onFase?.('pdf');
-          let pdfWarning: string | undefined;
-          try {
-            const activeLines = lines.filter((l) => !l.ignored);
-            const pdfQuoteData = { ...p.quoteData, customerName: p.cliente, projectName: p.proyecto, lines: activeLines, totalLines: activeLines.length };
-            const catalogo = usaCatalogo(p.pdfConfig) ? await fetchCatalogoPdf(codigosCatalogo(activeLines)) : {};
-            const datosVigentes = jobReferencia ? await fetchDatosPdf(jobReferencia) : p.datosPdfRespaldo;
-            const blob = await pdf(
-              <QuoteDocument quoteData={pdfQuoteData} pdfLogoUrl={p.pdfLogoUrl} pdfLogoWidthPx={p.pdfLogoWidthPx} pdfLogoHeightPx={p.pdfLogoHeightPx} config={p.pdfConfig} datos={{ ...datosVigentes, catalogo }} />
-            ).toBlob();
-            const MAX_PDF_BYTES = 4 * 1024 * 1024;
-            if (blob.size > MAX_PDF_BYTES) {
-              const sizeMB = (blob.size / (1024 * 1024)).toFixed(1);
-              pdfWarning = `La oportunidad se creo correctamente, pero el PDF pesa ${sizeMB} MB y supera el limite de 4 MB, por lo que no se adjunto.`;
-            } else {
-              const arrayBuffer = await blob.arrayBuffer();
-              const bytes = new Uint8Array(arrayBuffer);
-              let binary = '';
-              for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-              const pdfBase64 = btoa(binary);
-              const uploadResp = await fetch(RAILWAY_PDF_SF_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ quoteId: qId, pdfBase64 }),
-              });
-              const uploadData = await uploadResp.json();
-              if (!uploadData.success) {
-                if (uploadData.tooLarge) {
-                  pdfWarning = `La oportunidad se creo correctamente, pero el PDF supera el limite de tamano permitido por Salesforce y no se adjunto.`;
-                } else {
-                  pdfWarning = `La oportunidad se creo correctamente, pero el PDF no se pudo subir: ${uploadData.message || 'error desconocido'}.`;
-                }
-              }
-            }
-          } catch (pdfErr) {
-            pdfWarning = `La oportunidad se creo correctamente, pero el PDF no se pudo subir: ${(pdfErr as Error)?.message || 'error de conexion'}.`;
-          }
+          const pdfWarning = await adjuntarPdfEnSalesforce({
+            quoteId: qId,
+            jobReferencia,
+            lines,
+            quoteData: p.quoteData,
+            cliente: p.cliente,
+            proyecto: p.proyecto,
+            pdfLogoUrl: p.pdfLogoUrl,
+            pdfLogoWidthPx: p.pdfLogoWidthPx,
+            pdfLogoHeightPx: p.pdfLogoHeightPx,
+            pdfConfig: p.pdfConfig,
+            datosPdfRespaldo: p.datosPdfRespaldo,
+          }, 'La oportunidad se creo correctamente, pero el PDF');
           const successMsg = pdfWarning ? pdfWarning : hadNewProducts
             ? `Productos creados, oportunidad ${operacion} y PDF adjuntado correctamente.`
             : `Oportunidad ${operacion} y PDF adjuntado correctamente.`;

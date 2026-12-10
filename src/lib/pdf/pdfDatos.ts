@@ -39,6 +39,8 @@ export interface DatosPdf {
   tipoCambio?: number | null;
   tcFuente?: string;
   tcFecha?: string;
+  /** Número de la SQ vigente en JD Edwards (vacío mientras no se ha creado). */
+  sqJde?: string | null;
   listo?: boolean;
 }
 
@@ -89,10 +91,10 @@ export interface CampoPdf {
 /** Campos que se pueden imprimir en el encabezado, los bloques de cliente y los datos del pedido. */
 export const CAMPOS_PDF: CampoPdf[] = [
   { clave: 'fecha', etiqueta: 'Fecha', grupo: 'Cotización', disponible: true },
-  { clave: 'folio', etiqueta: 'Folio (SQ 123)', grupo: 'Cotización', disponible: true },
-  { clave: 'folio_sin_espacio', etiqueta: 'Folio sin espacio (SQ123)', grupo: 'Cotización', disponible: true },
-  { clave: 'numero', etiqueta: 'Número de cotización', grupo: 'Cotización', disponible: true },
-  { clave: 'pedido', etiqueta: 'Pedido (123 SQ)', grupo: 'Cotización', disponible: true },
+  { clave: 'folio', etiqueta: 'SQ de JD Edwards (SQ 123; solo «SQ» mientras no exista)', grupo: 'Cotización', disponible: true },
+  { clave: 'folio_sin_espacio', etiqueta: 'SQ de JD Edwards sin espacio (SQ123; vacío mientras no exista)', grupo: 'Cotización', disponible: true },
+  { clave: 'numero', etiqueta: 'Número de cotización (QuoteAI)', grupo: 'Cotización', disponible: true },
+  { clave: 'pedido', etiqueta: 'Pedido del cliente (por ahora en blanco)', grupo: 'Cotización', disponible: true },
   { clave: 'proyecto', etiqueta: 'Proyecto', grupo: 'Cotización', disponible: true },
   { clave: 'orden_compra', etiqueta: 'Orden de compra del cliente', grupo: 'Cotización', disponible: true },
   { clave: 'transporte', etiqueta: 'Transporte', grupo: 'Cotización', disponible: true },
@@ -139,12 +141,14 @@ export function fechaPdf(texto: string): string {
 /** Valor de un campo de CAMPOS_PDF. Un campo desconocido o sin dato devuelve cadena vacía. */
 export function valorCampo(campo: string, quoteData: QuoteData, datos: DatosPdf): string {
   const numero = numeroCotizacion(quoteData);
+  // SQ real de JD Edwards. El número de QuoteAI va solo en «numero» (renglón COTIZACION).
+  const sq = limpio(datos.sqJde);
   switch (campo) {
     case 'fecha': return fechaPdf(quoteData.generatedDate);
-    case 'folio': return numero ? `SQ ${numero}` : '';
-    case 'folio_sin_espacio': return numero ? `SQ${numero}` : '';
+    case 'folio': return sq ? `SQ ${sq}` : 'SQ';
+    case 'folio_sin_espacio': return sq ? `SQ${sq}` : '';
     case 'numero': return numero;
-    case 'pedido': return numero ? `${numero} SQ` : '';
+    case 'pedido': return '';
     case 'proyecto': return limpio(quoteData.projectName);
     case 'orden_compra': return limpio(datos.ordenCompra);
     case 'transporte': return limpio(datos.transporte);

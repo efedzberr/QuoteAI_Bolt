@@ -32,6 +32,8 @@ import PDFPreviewScreen from './PDFPreviewScreen';
 import type { QuoteData as QuoteDataPdf } from '../types/quote';
 import BotonSqJde from './quote/BotonSqJde';
 import BotonDescargarPdf from './quote/BotonDescargarPdf';
+import InfoJdePanel from './quote/InfoJdePanel';
+import { sqVigente } from '../lib/jdeSq';
 import { resolverConversionUm, cantidadCatalogoDesdeCliente, esLineaConvertida, unidadesConvertibles, type OpcionUnidadLinea } from '../lib/conversionUm';
 import { aprenderUnidadesIa } from '../lib/unidadesMedida';
 import SelectorMoneda from './quote/SelectorMoneda';
@@ -1230,6 +1232,10 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
     const activas = lines.filter((l) => !l.ignored);
     return { ...activeQuoteData, customerName: clienteMostrado, projectName: proyectoMostrado, subtotal, lines: activas, totalLines: activas.length } as unknown as QuoteDataPdf;
   }, [lines, activeQuoteData, clienteMostrado, proyectoMostrado, subtotal]);
+  // La cotización como está en la base (SQ de JD Edwards incluida) y el panel de JD Edwards
+  const [jobVigente, setJobVigente] = useState<Job | null>(null);
+  const [infoJdeAbierto, setInfoJdeAbierto] = useState(false);
+  const sqActual = sqVigente(jobVigente);
   const sincronizarConJob = useCallback((job: Job | null) => {
     if (!job) return;
     if (job.sf_opportunity_id) {
@@ -1241,6 +1247,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
       ));
     }
     setSfSyncPendiente(!!job.sf_sync_pendiente);
+    setJobVigente(job);
   }, []);
   useEffect(() => {
     if (!readOnly) setVersionTab((t) => (t === 'pdf' ? 'final' : t));
@@ -1770,29 +1777,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
             </div>
           )}
 
-          {verInventario && (
-            <label
-              className={`ml-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer select-none transition-colors ${
-                mostrarInventario
-                  ? 'border-[#0176D3] bg-[#EAF5FE] text-[#0176D3]'
-                  : 'border-[#E5E5E5] bg-white text-[#444444] hover:border-[#0176D3] hover:text-[#0176D3]'
-              }`}
-              style={{ fontSize: 12, fontWeight: 600 }}
-              title="Muestra la disponibilidad actual y los almacenes de cada producto"
-            >
-              <input
-                type="checkbox"
-                checked={mostrarInventario}
-                onChange={(e) => handleToggleInventario(e.target.checked)}
-                className="w-4 h-4 cursor-pointer accent-[#0176D3]"
-              />
-              <Warehouse className="w-3.5 h-3.5" />
-              Mostrar inventario
-              {inventarioVisible && cargandoInventario && (
-                <RefreshCw className="w-3 h-3 animate-spin text-[#747474]" aria-label="Consultando inventario" />
-              )}
-            </label>
-          )}
+
         </div>
         <div className="max-w-[1480px] mx-auto px-7 pb-4 flex flex-wrap items-start gap-x-9 gap-y-2">
           <SummaryField label="Fecha" value={activeQuoteData.generatedDate} />
@@ -1876,28 +1861,77 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
               </span>
             )}
           </div>
-          {verInfoSalesforce && jobReferencia && (
-            <button
-              type="button"
-              onClick={() => setInfoSfAbierto((v) => !v)}
-              className={`ml-auto self-center inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-colors ${
-                infoSfAbierto
-                  ? 'border-[#0176D3] bg-[#EAF5FE] text-[#0176D3]'
-                  : 'border-[#E5E5E5] bg-white text-[#444444] hover:border-[#0176D3] hover:text-[#0176D3]'
-              }`}
-              style={{ fontSize: 12, fontWeight: 600 }}
-              title="Muestra cómo llega la oportunidad a Salesforce"
-              aria-expanded={infoSfAbierto}
-            >
-              {infoSfAbierto ? <Minus className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              <Cloud className="w-3.5 h-3.5" />
-              Información Salesforce
-            </button>
-          )}
+          {/* Botones del encabezado, en línea: inventario, Salesforce y JD Edwards */}
+          <div className="ml-auto self-center flex items-center gap-2 flex-wrap justify-end">
+            {verInventario && (
+              <label
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer select-none transition-colors ${
+                  mostrarInventario
+                    ? 'border-[#0176D3] bg-[#EAF5FE] text-[#0176D3]'
+                    : 'border-[#E5E5E5] bg-white text-[#444444] hover:border-[#0176D3] hover:text-[#0176D3]'
+                }`}
+                style={{ fontSize: 12, fontWeight: 600 }}
+                title="Muestra la disponibilidad actual y los almacenes de cada producto"
+              >
+                <input
+                  type="checkbox"
+                  checked={mostrarInventario}
+                  onChange={(e) => handleToggleInventario(e.target.checked)}
+                  className="w-4 h-4 cursor-pointer accent-[#0176D3]"
+                />
+                <Warehouse className="w-3.5 h-3.5" />
+                Mostrar inventario
+                {inventarioVisible && cargandoInventario && (
+                  <RefreshCw className="w-3 h-3 animate-spin text-[#747474]" aria-label="Consultando inventario" />
+                )}
+              </label>
+            )}
+            {verInfoSalesforce && jobReferencia && (
+              <button
+                type="button"
+                onClick={() => setInfoSfAbierto((v) => !v)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-colors ${
+                  infoSfAbierto
+                    ? 'border-[#0176D3] bg-[#EAF5FE] text-[#0176D3]'
+                    : 'border-[#E5E5E5] bg-white text-[#444444] hover:border-[#0176D3] hover:text-[#0176D3]'
+                }`}
+                style={{ fontSize: 12, fontWeight: 600 }}
+                title="Muestra cómo llega la oportunidad a Salesforce"
+                aria-expanded={infoSfAbierto}
+              >
+                {infoSfAbierto ? <Minus className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                <Cloud className="w-3.5 h-3.5" />
+                Información Salesforce
+              </button>
+            )}
+            {jobReferencia && (
+              <button
+                type="button"
+                onClick={() => setInfoJdeAbierto((v) => !v)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-colors ${
+                  infoJdeAbierto
+                    ? 'border-[#0176D3] bg-[#EAF5FE] text-[#0176D3]'
+                    : 'border-[#E5E5E5] bg-white text-[#444444] hover:border-[#0176D3] hover:text-[#0176D3]'
+                }`}
+                style={{ fontSize: 12, fontWeight: 600 }}
+                title="Muestra el número de SQ de JD Edwards y su fecha de envío"
+                aria-expanded={infoJdeAbierto}
+              >
+                {infoJdeAbierto ? <Minus className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                <FileText className="w-3.5 h-3.5" />
+                Información JD Edwards
+              </button>
+            )}
+          </div>
         </div>
         {verInfoSalesforce && infoSfAbierto && jobReferencia && (
           <div className="max-w-[1480px] mx-auto px-7 pb-4">
             <InfoSalesforcePanel referencia={jobReferencia} subtotal={subtotal} refreshKey={infoSfRefresh} />
+          </div>
+        )}
+        {infoJdeAbierto && jobReferencia && (
+          <div className="max-w-[1480px] mx-auto px-7 pb-4">
+            <InfoJdePanel job={jobVigente} />
           </div>
         )}
       </div>
@@ -2280,7 +2314,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
           )}
           {versionTab === 'pdf' && (
             pdfGenerado ? (
-              <PDFPreviewScreen quoteData={pdfQuoteData} onBack={() => setVersionTab('final')} embebido />
+              <PDFPreviewScreen key={sqActual || 'sin-sq'} quoteData={pdfQuoteData} onBack={() => setVersionTab('final')} embebido />
             ) : (
               <div className="flex-1 pt-5 bg-[#F3F3F3] pb-8">
                 <div className="max-w-[1480px] mx-auto px-7">

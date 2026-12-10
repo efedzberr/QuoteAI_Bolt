@@ -8,6 +8,10 @@ import ConfirmarSqJdeModal from './ConfirmarSqJdeModal';
 import SqJdeExistenteModal from './SqJdeExistenteModal';
 import AvisoSqJdeModal from './AvisoSqJdeModal';
 import PrepararSqJdeModal from './PrepararSqJdeModal';
+import type { CuentaSalesforce } from '../../lib/encabezadoCotizacion';
+import { DATOS_PDF_VACIOS } from '../../lib/pdf/pdfDatos';
+import { useAppSettings } from '../../hooks/useAppSettings';
+import { actualizarPdfEnSalesforce } from '../../lib/envioSalesforce';
 
 interface Props {
   referencia: string;
@@ -49,6 +53,10 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
   const [cargando, setCargando] = useState(true);
   const [revisando, setRevisando] = useState(false);
   const [modal, setModal] = useState<Modal | null>(null);
+  // El PDF de Salesforce se vuelve a adjuntar cuando la cotización ya tiene su SQ
+  const { pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig } = useAppSettings();
+  const [actualizandoPdf, setActualizandoPdf] = useState(false);
+  const [avisoPdf, setAvisoPdf] = useState<string | null>(null);
   const montado = useRef(true);
   const onJobLeidoRef = useRef(onJobLeido);
   onJobLeidoRef.current = onJobLeido;
@@ -83,6 +91,40 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
     if (refresco) void recargarJob();
   }, [refresco, recargarJob]);
 
+  // La SQ ya existe: el PDF que está en Salesforce se sustituye por uno con el número de SQ
+  const actualizarPdfConSq = useCallback(async (numeroSq?: string | null) => {
+    const vigente = await recargarJob();
+    if (!vigente?.sf_quote_id) return;
+    if (montado.current) setActualizandoPdf(true);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const lines = (quoteData.lines || []) as any[];
+    const cuenta = (vigente.cuenta_sf as CuentaSalesforce | null | undefined) ?? null;
+    const r = await actualizarPdfEnSalesforce({
+      quoteId: vigente.sf_quote_id,
+      jobReferencia: vigente.referencia,
+      jobId: vigente.id,
+      opportunityId: vigente.sf_opportunity_id || null,
+      lines,
+      quoteData,
+      cliente: vigente.cliente || quoteData.customerName,
+      proyecto: vigente.nombre_proyecto || '',
+      noCliente: vigente.no_cliente ?? null,
+      cuentaId: cuenta?.id || null,
+      subtotal: lines.reduce((s, l) => (l.ignored ? s : s + (l.quantity || 0) * (l.matched_unit_price || 0)), 0),
+      pdfLogoUrl,
+      pdfLogoWidthPx,
+      pdfLogoHeightPx,
+      pdfConfig,
+      datosPdfRespaldo: DATOS_PDF_VACIOS,
+      motivo: (numeroSq || vigente.jde_order_number)
+        ? `SQ ${numeroSq || vigente.jde_order_number} creada en JD Edwards`
+        : 'SQ creada en JD Edwards',
+    });
+    if (!montado.current) return;
+    setActualizandoPdf(false);
+    if (!r.ok) setAvisoPdf(r.message);
+  }, [recargarJob, quoteData, pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig]);
+
   const listo = job?.status === 'pdf_generado' && !!job?.sf_opportunity_id && !job?.sf_sync_pendiente;
   const tieneSq = job?.jde_order_status === 'enviado' && !!job?.jde_order_number;
   const editadaDespues = tieneSq && !!job?.reabierta_at && !!job?.jde_order_sent_at
@@ -92,7 +134,7 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
   const incierto = job?.jde_order_status === 'incierto';
 
   // Ocupado: no admite clic. Fuera de eso el botón SIEMPRE admite clic; si no se puede usar, explica por qué o ayuda a resolverlo.
-  const ocupado = cargando || cargandoPermisos || enviandoServidor || revisando || creandoAqui;
+  const ocupado = cargando || cargandoPermisos || enviandoServidor || revisando || creandoAqui || actualizandoPdf;
   const activo = !ocupado && conPermiso && listo;
 
   // Revisión en Railway (no envía nada): productos, datos de la orden y duplicados
@@ -148,6 +190,8 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
     texto = 'Revisando…'; Icono = Loader2; girando = true;
   } else if (creandoAqui || enviandoServidor) {
     texto = 'Creando SQ…'; Icono = Loader2; girando = true;
+  } else if (actualizandoPdf) {
+    texto = 'Actualizando PDF…'; Icono = Loader2; girando = true;
   } else if (incierto) {
     texto = 'SQ por confirmar';
     colores = 'bg-[#FEF1DC] text-[#B86C00] hover:bg-[#FCE3BA]';
@@ -194,7 +238,7 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
         <ProductosPendientesJdeModal referencia={referencia} respuesta={modal.r} onClose={cerrar} />
       )}
       {modal?.tipo === 'confirmar' && (
-        <ConfirmarSqJdeModal referencia={referencia} respuesta={modal.r} onClose={cerrar} onTerminado={() => recargarJob()} />
+        <ConfirmarSqJdeModal referencia={referencia} respuesta={modal.r} onClose={cerrar} onTerminado={() => recargarJob()} onSqCreada={(r) => { void actualizarPdfConSq(r.jdeOrderNumber); }} />
       )}
       {modal?.tipo === 'existente' && (
         <SqJdeExistenteModal respuesta={modal.r} historial={job?.jde_historial} onClose={cerrar} />
@@ -204,6 +248,34 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
       )}
       {modal?.tipo === 'preparar' && job && (
         <PrepararSqJdeModal job={job} quoteData={quoteData} onRecargar={recargarJob} onClose={cerrar} onContinuar={continuarTrasPreparar} />
+      )}
+      {avisoPdf && modal === null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-xl shadow-2xl p-8 max-w-md w-full mx-4" role="alertdialog" aria-modal="true">
+            <h3 className="text-[#181818] text-center" style={{ fontSize: 18, fontWeight: 700 }}>
+              La SQ se creó, pero el PDF de Salesforce no se actualizó
+            </h3>
+            <p className="text-[#444] mt-2 text-center" style={{ fontSize: 13, lineHeight: 1.5 }}>
+              {avisoPdf} El PDF que está en Salesforce todavía no trae el número de SQ.
+            </p>
+            <div className="flex items-center justify-center gap-3 mt-6">
+              <button
+                onClick={() => setAvisoPdf(null)}
+                className="px-5 py-2.5 rounded-lg bg-[#E5E7EB] text-[#181818] hover:bg-[#D1D5DB] transition-colors"
+                style={{ fontSize: 14, fontWeight: 600 }}
+              >
+                Cerrar
+              </button>
+              <button
+                onClick={() => { setAvisoPdf(null); void actualizarPdfConSq(); }}
+                className="px-5 py-2.5 rounded-lg bg-[#0176D3] text-white hover:bg-[#032D60] transition-colors"
+                style={{ fontSize: 14, fontWeight: 600 }}
+              >
+                Reintentar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {modal?.tipo === 'aviso' && (
         <AvisoSqJdeModal tono={modal.tono} titulo={modal.titulo} message={modal.r.message} errores={modal.r.errores} onClose={cerrar} />

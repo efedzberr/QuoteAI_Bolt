@@ -8,6 +8,8 @@ interface Props {
   respuesta: RespuestaJde;
   onClose: () => void;
   onTerminado: (r: RespuestaJde) => void;
+  /** Se llama en cuanto JD Edwards confirma la SQ (sin esperar a que el usuario dé OK). */
+  onSqCreada?: (r: RespuestaJde) => void;
 }
 
 const BTN_PRIMARIO = 'inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#0176D3] text-white hover:bg-[#032D60] transition-colors disabled:opacity-60 disabled:cursor-not-allowed';
@@ -69,7 +71,7 @@ function Resultado({ r, onOk }: { r: RespuestaJde; onOk: () => void }) {
   );
 }
 
-export default function ConfirmarSqJdeModal({ referencia, respuesta, onClose, onTerminado }: Props) {
+export default function ConfirmarSqJdeModal({ referencia, respuesta, onClose, onTerminado, onSqCreada }: Props) {
   const [creando, setCreando] = useState(false);
   const [resultado, setResultado] = useState<RespuestaJde | null>(null);
   const resumen = respuesta.resumen;
@@ -80,7 +82,9 @@ export default function ConfirmarSqJdeModal({ referencia, respuesta, onClose, on
     sqJdeEnCurso.add(referencia);
     setCreando(true);
     try {
-      setResultado(await crearSqJde(referencia, nuevaSq));
+      const r = await crearSqJde(referencia, nuevaSq);
+      setResultado(r);
+      if (r.estado === 'enviado') onSqCreada?.(r);
     } finally {
       sqJdeEnCurso.delete(referencia);
       setCreando(false);

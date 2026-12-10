@@ -60,6 +60,20 @@ export interface RespuestaJde {
   productos?: number;
 }
 
+/**
+ * Número de la SQ vigente de la cotización, o null si no tiene.
+ * No cuenta la SQ de una versión anterior: si la cotización se reabrió para editar después de crear su SQ,
+ * no hay SQ vigente hasta que se cree la nueva.
+ */
+export function sqVigente(job: {
+  jde_order_status?: string | null; jde_order_number?: string | null;
+  jde_order_sent_at?: string | null; reabierta_at?: string | null;
+} | null | undefined): string | null {
+  if (!job || job.jde_order_status !== 'enviado' || !job.jde_order_number) return null;
+  if (job.reabierta_at && job.jde_order_sent_at && new Date(job.reabierta_at) > new Date(job.jde_order_sent_at)) return null;
+  return String(job.jde_order_number);
+}
+
 /** Referencias con una SQ creándose en esta pestaña (evita doble clic aunque el componente se vuelva a montar). */
 export const sqJdeEnCurso = new Set<string>();
 
