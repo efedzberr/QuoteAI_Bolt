@@ -191,6 +191,8 @@ function App() {
   const [progressJob, setProgressJob] = useState<Job | null>(null);
   const [projectName, setProjectName] = useState('');
   const [reviewReadOnly, setReviewReadOnly] = useState(false);
+  const [reviewPestana, setReviewPestana] = useState<'final' | 'pdf'>('final');
+  const [reviewKey, setReviewKey] = useState(0);
   const [needsPasswordSet, setNeedsPasswordSet] = useState(isPasswordSetupRedirect);
   const [confirmLink, setConfirmLink] = useState(confirmLinkParams);
   // Evita que el evento PASSWORD_RECOVERY vuelva a pedir la contrasena despues de definirla
@@ -413,15 +415,7 @@ function App() {
   }, [uploadData, jobReferencia, jobId]);
 
 
-  const handleApproved = useCallback((approvedLines: any[], quoteData: any) => {
-    const edited = { ...quoteData, lines: approvedLines };
-    if (jobReferencia) {
-      updateJobStatus(jobReferencia, 'pdf_generado', { payload: edited });
-    }
-    setApprovedData({ lines: approvedLines, quoteData: edited });
-    setEditedQuoteData(edited);
-    setCurrentScreen('generate');
-  }, [jobReferencia]);
+
 
   const handleBackToUpload = useCallback(() => {
     setCurrentScreen('upload');
@@ -472,10 +466,10 @@ function App() {
     }
   }, [uploadData, jobReferencia]);
 
-  const handleBackFromPdfToReview = useCallback(() => {
-    if (jobId && jobReferencia) {
-      fetchJobLines(jobId).then((jobLines) => {
-        if (jobLines.length > 0) {
+  const abrirRevisionSoloLectura = useCallback(async (idJob: string, referencia: string, cliente: string, pestana: 'final' | 'pdf', proyecto?: string): Promise<boolean> => {
+      const jobLines = await fetchJobLines(idJob);
+      if (!jobLines.length) return false;
+      {
           const editedLines = jobLines.map((jl: JobLine) => ({
             original_text: jl.descripcion_original || '',
             original_code: jl.codigo_original || null,
@@ -514,12 +508,12 @@ function App() {
             approved: false,
             _lineIndex: jl.line_index,
           }));
-          const customerName = approvedData?.quoteData?.customerName || '';
+          const customerName = cliente;
           const originalQuoteData = {
             status: 'completada',
-            quoteReference: jobReferencia,
+            quoteReference: referencia,
             customerName,
-            projectName: projectName || '',
+            projectName: proyecto ?? (projectName || ''),
             generatedDate: new Date().toLocaleDateString('es-MX'),
             totalLines: originalLines.length,
             currency: 'MXN',
@@ -528,9 +522,9 @@ function App() {
           };
           const editedQuote = {
             status: 'completada',
-            quoteReference: jobReferencia,
+            quoteReference: referencia,
             customerName,
-            projectName: projectName || '',
+            projectName: proyecto ?? (projectName || ''),
             generatedDate: new Date().toLocaleDateString('es-MX'),
             totalLines: editedLines.length,
             currency: 'MXN',
@@ -544,14 +538,30 @@ function App() {
           setEditedQuoteData(editedQuote);
           setRawResponse(JSON.stringify(editedQuote));
           setApprovedData(null);
+          setManualQuoteData(null);
           setReviewReadOnly(true);
+          setReviewPestana(pestana);
+          setReviewKey((key) => key + 1);
           setCurrentScreen('review');
-        }
-      });
-    } else {
-      setCurrentScreen('review');
+          return true;
+      }
+  }, [projectName]);
+
+  const handleBackFromPdfToReview = useCallback(async () => {
+    if (jobId && jobReferencia && await abrirRevisionSoloLectura(jobId, jobReferencia, approvedData?.quoteData?.customerName || '', 'final')) return;
+    setCurrentScreen('review');
+  }, [jobId, jobReferencia, approvedData, abrirRevisionSoloLectura]);
+
+  const handleApproved = useCallback(async (approvedLines: any[], quoteData: any) => {
+    const edited = { ...quoteData, lines: approvedLines };
+    if (jobReferencia) {
+      await updateJobStatus(jobReferencia, 'pdf_generado', { payload: edited });
+      if (jobId && await abrirRevisionSoloLectura(jobId, jobReferencia, quoteData.customerName, 'pdf', quoteData.projectName || undefined)) return;
     }
-  }, [jobId, jobReferencia, approvedData]);
+    setApprovedData({ lines: approvedLines, quoteData: edited });
+    setEditedQuoteData(edited);
+    setCurrentScreen('generate');
+  }, [jobReferencia, jobId, abrirRevisionSoloLectura]);
 
   const handleReexecNewQuote = useCallback(() => {
     if (!reexecJob) return;
@@ -719,50 +729,9 @@ function App() {
   const openJobPdf = useCallback((job: Job) => {
     setJobReferencia(job.referencia);
     setJobId(job.id);
-    fetchJobLines(job.id).then((jobLines) => {
-      if (jobLines.length > 0) {
-        const reconstructedLines = jobLines.map((jl: JobLine) => ({
-          original_text: jl.descripcion_original || '',
-          original_code: jl.codigo_original || null,
-          quantity: jl.cantidad || 1,
-          matched_product_code: jl.producto_codigo || null,
-          matched_product_name: jl.producto_descripcion || null,
-          matched_unit_price: jl.precio_unitario ?? null,
-          matched_unit_of_measure: jl.unidad_medida || jl.unidad_original || 'PZA',
-          confidence: jl.confianza ?? 0,
-          needs_review: jl.requiere_revision,
-          ignored: jl.estado === 'ignorada',
-          approved: jl.estado === 'aprobada',
-          badgeType: jl.origen === 'manual' ? 'manual' : jl.origen === 'producto_nuevo' ? 'producto_nuevo' : undefined,
-          comentario: jl.comentario || null,
-          precio_lista: jl.precio_lista ?? null,
-          precio_grupo: jl.precio_grupo ?? null,
-          descuento_pct: jl.descuento_pct ?? null,
-          inventario_total: jl.inventario_total ?? null,
-          inventario_almacenes: jl.inventario_almacenes ?? null,
-          cantidad_original: jl.cantidad_original ?? null,
-          conv_factor: jl.conv_factor ?? null,
-          conv_unidad_cliente: jl.conv_unidad_cliente ?? null,
-          _lineIndex: jl.line_index,
-        }));
-        const quoteData = {
-          status: 'pdf_generado',
-          quoteReference: job.referencia,
-          customerName: job.cliente || '',
-          projectName: job.nombre_proyecto || '',
-          generatedDate: new Date(job.created_at).toLocaleDateString('es-MX'),
-          totalLines: reconstructedLines.length,
-          currency: 'MXN',
-          subtotal: reconstructedLines.reduce((sum: number, l: any) => {
-            if (l.ignored) return sum;
-            return sum + (l.quantity || 0) * (l.matched_unit_price || 0);
-          }, 0),
-          lines: reconstructedLines,
-        };
-        setApprovedData({ lines: reconstructedLines.filter((l: any) => !l.ignored), quoteData });
-        setEditedQuoteData(quoteData);
-        setCurrentScreen('generate');
-      } else if (job.payload) {
+    abrirRevisionSoloLectura(job.id, job.referencia, job.cliente || '', 'pdf', job.nombre_proyecto || '').then((abierta) => {
+      if (abierta) return;
+      if (job.payload) {
         const normalized = normalizeResponse(job.payload, job.cliente || '');
         setApprovedData({ lines: normalized.lines || [], quoteData: normalized });
         setEditedQuoteData(normalized);
@@ -771,7 +740,7 @@ function App() {
         alert('Esta cotizacion no tiene datos para mostrar. Puedes eliminarla con el boton de basura en su fila del Tablero.');
       }
     });
-  }, []);
+  }, [abrirRevisionSoloLectura]);
 
   const handleEditQuote = useCallback(async () => {
     if (!jobReferencia || !jobId) return;
@@ -1115,13 +1084,6 @@ function App() {
   }
 
   if (currentScreen === 'review' && webhookResponse) {
-    const handleGoToPdfFromReview = () => {
-      const activeData = editedQuoteData || webhookResponse;
-      const pdfLines = (activeData.lines || []).filter((l: any) => !l.ignored);
-      setApprovedData({ lines: pdfLines, quoteData: { ...activeData, lines: pdfLines, totalLines: pdfLines.length } });
-      setCurrentScreen('generate');
-    };
-
     return (
       <AppLayout
         active="cotizar"
@@ -1139,7 +1101,8 @@ function App() {
           onApproved={handleApproved}
           onBack={() => setCurrentScreen('home')}
           onBackToPreview={uploadData ? handleBackToPreview : undefined}
-          onGoToPdf={reviewReadOnly ? handleGoToPdfFromReview : undefined}
+          key={reviewKey}
+          pestanaInicial={reviewReadOnly ? reviewPestana : 'final'}
           onEditQuote={jobId ? handleEditQuote : undefined}
           jobId={jobId || undefined}
           jobReferencia={jobReferencia || undefined}

@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, Bug, PlusCircle, CloudOff, Check, Send, ShieldCheck, SquarePen as PenSquare, RefreshCw, Warehouse, Pencil, Lock, Plus, Minus, Cloud, Loader2, Coins } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Bug, PlusCircle, CloudOff, Check, Send, ShieldCheck, SquarePen as PenSquare, RefreshCw, Warehouse, Pencil, Lock, Plus, Minus, Cloud, Loader2, Coins, FileText } from 'lucide-react';
 import Header from './Header';
 import QuoteReviewTable from './QuoteReviewTable';
 import type { QuoteLine, EditValues } from './QuoteReviewTable';
@@ -19,7 +19,7 @@ import ComentarioMasivoModal from './quote/ComentarioMasivoModal';
 import BarraAccionesMasivas from './quote/BarraAccionesMasivas';
 import PaginadorLineas from './quote/PaginadorLineas';
 import { ChipsFiltroLineas, FILTROS_LINEAS, type FiltroLineas } from './quote/FiltrosLineas';
-import { updateJobProgreso, updateJobStatus, getJobByReferencia } from '../lib/jobs';
+import { updateJobProgreso, updateJobStatus, getJobByReferencia, type Job } from '../lib/jobs';
 import { fetchDisponibilidadArticulos, fijarGrupoCotizacion, type MapaDisponibilidad } from '../lib/disponibilidad';
 import { fetchInventarioArticulos, type InventarioArticulo } from '../lib/inventario';
 import CampoEncabezadoEditable from './quote/CampoEncabezadoEditable';
@@ -28,6 +28,10 @@ import InfoSalesforcePanel from './quote/InfoSalesforcePanel';
 import YaEnSalesforceModal from './quote/YaEnSalesforceModal';
 import { enviosEnCurso, type OrigenEnvioSf } from '../lib/sfEnvios';
 import { enviarCotizacionASalesforce } from '../lib/envioSalesforce';
+import PDFPreviewScreen from './PDFPreviewScreen';
+import type { QuoteData as QuoteDataPdf } from '../types/quote';
+import BotonSqJde from './quote/BotonSqJde';
+import BotonDescargarPdf from './quote/BotonDescargarPdf';
 import { resolverConversionUm, cantidadCatalogoDesdeCliente, esLineaConvertida, unidadesConvertibles, type OpcionUnidadLinea } from '../lib/conversionUm';
 import { aprenderUnidadesIa } from '../lib/unidadesMedida';
 import SelectorMoneda from './quote/SelectorMoneda';
@@ -69,7 +73,7 @@ interface QuoteReviewScreenProps {
   onApproved: (approvedLines: QuoteLine[], quoteData: QuoteData) => void;
   onBack: () => void;
   onBackToPreview?: () => void;
-  onGoToPdf?: () => void;
+  pestanaInicial?: 'solicitud' | 'ia' | 'final' | 'pdf';
   onEditQuote?: () => void;
   /** Avisa a App que cambió el encabezado. true = cambió el cliente y hay que volver a leer las líneas. */
   onEncabezadoGuardado?: (recargarLineas: boolean) => Promise<void> | void;
@@ -93,10 +97,10 @@ function formatCurrency(value: number, currency: string): string {
   return formatoImporte(value, currency || 'MXN');
 }
 
-export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawResponse, onApproved, onBack, onBackToPreview, onGoToPdf, onEditQuote, onEncabezadoGuardado, jobId, jobReferencia, readOnly, userEmail, salesforceAccount }: QuoteReviewScreenProps) {
+export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawResponse, onApproved, onBack, onBackToPreview, pestanaInicial, onEditQuote, onEncabezadoGuardado, jobId, jobReferencia, readOnly, userEmail, salesforceAccount }: QuoteReviewScreenProps) {
   const { confidenceThreshold, pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig, sfInstanceUrl, tcUmbralAvisoPct } = useAppSettings();
   const datosPdf = useDatosPdf(jobReferencia);
-  const { verInventario, verInfoSalesforce } = usePermissions();
+  const { verInventario, verInfoSalesforce, crearSqJde, loading: cargandoPermisos } = usePermissions();
   const [infoSfAbierto, setInfoSfAbierto] = useState(false);
   const [infoSfRefresh, setInfoSfRefresh] = useState(0);
 
@@ -168,8 +172,8 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
   const [eliminarIndex, setEliminarIndex] = useState<number | null>(null);
   const [eliminarModo, setEliminarModo] = useState<'eliminar' | 'motivo'>('eliminar');
 
-  type VersionTab = 'solicitud' | 'ia' | 'final';
-  const [versionTab, setVersionTab] = useState<VersionTab>('final');
+  type VersionTab = 'solicitud' | 'ia' | 'final' | 'pdf';
+  const [versionTab, setVersionTab] = useState<VersionTab>(pestanaInicial ?? 'final');
   const [versionMeta, setVersionMeta] = useState<JobLineVersionMeta[]>([]);
   const [extraccionOriginal, setExtraccionOriginal] = useState<any[] | null>(null);
 
@@ -1221,6 +1225,27 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
   const canValidate = isManualMode ? lines.length > 0 && flaggedCount === 0 : flaggedCount === 0;
   const isAlreadyValidated = jobStatus === 'completada' || jobStatus === 'completado' || jobStatus === 'pdf_generado';
 
+  const pdfGenerado = !!readOnly && isAlreadyValidated;
+  const pdfQuoteData = useMemo(() => {
+    const activas = lines.filter((l) => !l.ignored);
+    return { ...activeQuoteData, customerName: clienteMostrado, projectName: proyectoMostrado, subtotal, lines: activas, totalLines: activas.length } as unknown as QuoteDataPdf;
+  }, [lines, activeQuoteData, clienteMostrado, proyectoMostrado, subtotal]);
+  const sincronizarConJob = useCallback((job: Job | null) => {
+    if (!job) return;
+    if (job.sf_opportunity_id) {
+      const opportunityId = job.sf_opportunity_id;
+      setSfSentData((previo) => (
+        previo && previo.opportunityId === opportunityId && (previo.quoteId || '') === (job.sf_quote_id || '')
+          ? previo
+          : { opportunityId, quoteId: job.sf_quote_id || undefined, sentAt: job.sf_sent_at || '' }
+      ));
+    }
+    setSfSyncPendiente(!!job.sf_sync_pendiente);
+  }, []);
+  useEffect(() => {
+    if (!readOnly) setVersionTab((t) => (t === 'pdf' ? 'final' : t));
+  }, [readOnly]);
+
   const handleGeneratePDF = useCallback(() => {
     if (!canGeneratePDF) return;
     const approvedLines = lines.filter((l) => !l.ignored);
@@ -1394,6 +1419,19 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
     const tipFlecha = compacto
       ? 'absolute bottom-full right-4 w-2 h-2 bg-[#181818] rotate-45 translate-y-1'
       : 'absolute top-full right-4 w-2 h-2 bg-[#181818] rotate-45 -translate-y-1';
+    const accionesPdf = compacto && jobReferencia ? (
+      <>
+        {pdfGenerado && (
+          <button disabled title="El PDF ya está generado. Para generarlo de nuevo, edita la cotización y valídala otra vez."
+            className={`${pad7} rounded-lg bg-[#D1D5DB] text-[#747474] cursor-not-allowed flex items-center gap-2`}
+            style={{ fontSize: fs, fontWeight: 700 }}>
+            <Check className="w-4 h-4" />PDF generado
+          </button>
+        )}
+        <BotonDescargarPdf quoteData={pdfQuoteData} habilitado={pdfGenerado} />
+        <BotonSqJde referencia={jobReferencia} quoteData={pdfQuoteData} conPermiso={crearSqJde} cargandoPermisos={cargandoPermisos} compacto refresco={infoSfRefresh} onJobLeido={sincronizarConJob} />
+      </>
+    ) : null;
     if (autoEnvio !== null) {
       const texto =
         autoEnvio === 'validando' ? 'Validando…'
@@ -1421,15 +1459,6 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                 >
                   <PenSquare className="w-4 h-4" />
                   Editar cotizacion
-                </button>
-              )}
-              {onGoToPdf && (
-                <button
-                  onClick={onGoToPdf}
-                  className={`${pad7} rounded-lg bg-[#0176D3] text-white hover:bg-[#014486] transition-all flex items-center gap-2`}
-                  style={{ fontSize: fs, fontWeight: 700 }}
-                >
-                  Ver PDF →
                 </button>
               )}
               {/* SF button visible in readOnly (after PDF) if validated */}
@@ -1481,6 +1510,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                   </div>
                 )
               )}
+              {accionesPdf}
             </>
           ) : (
             <>
@@ -1580,8 +1610,8 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                 </div>
               )}
 
-              {/* Generar PDF - only available after validation */}
-              {isAlreadyValidated && (
+              {/* Generar PDF: siempre visible; se activa cuando la cotización ya está validada */}
+              {(
                 <div className="relative group">
                   <button
                     onClick={handleGeneratePDF}
@@ -1593,7 +1623,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                     }`}
                     style={{ fontSize: fs, fontWeight: 700 }}
                   >
-                    Generar PDF →
+                    Generar PDF
                   </button>
                   {!canGeneratePDF && (
                     <div
@@ -1607,6 +1637,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                 </div>
               )}
 
+              {accionesPdf}
               {onEditQuote && isAlreadyValidated && (
                 <button
                   onClick={() => setShowEditConfirm(true)}
@@ -1625,30 +1656,6 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
   return (
     <div className="min-h-screen bg-[#F3F3F3] flex flex-col" style={{ fontFamily: "'Manrope', sans-serif" }}>
       <Header hideHeader />
-
-      {jobId && (
-        <div className="w-full bg-white border-b border-[#E5E5E5] px-7 pt-3">
-          <div className="max-w-[1480px] mx-auto flex gap-1">
-            {(['solicitud', 'ia', 'final'] as const).map((tab) => {
-              const labels: Record<VersionTab, string> = { solicitud: 'Solicitud original', ia: 'Reconocimiento IA', final: 'Versi\u00f3n final' };
-              return (
-                <button
-                  key={tab}
-                  onClick={() => setVersionTab(tab)}
-                  className={`px-4 py-2.5 transition-colors border-b-2 ${
-                    versionTab === tab
-                      ? 'border-[#0176D3] text-[#0176D3]'
-                      : 'border-transparent text-[#747474] hover:text-[#181818]'
-                  }`}
-                  style={{ fontSize: 13, fontWeight: 600 }}
-                >
-                  {labels[tab]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       <div className="w-full bg-white border-b border-[#E5E5E5]">
         <div className="max-w-[1480px] mx-auto px-7 pt-5 pb-3 flex flex-wrap items-center gap-x-8 gap-y-2">
@@ -1763,7 +1770,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
             </div>
           )}
 
-          {verInventario && versionTab === 'final' && (
+          {verInventario && (
             <label
               className={`ml-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer select-none transition-colors ${
                 mostrarInventario
@@ -1787,7 +1794,6 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
             </label>
           )}
         </div>
-        {versionTab === 'final' && (
         <div className="max-w-[1480px] mx-auto px-7 pb-4 flex flex-wrap items-start gap-x-9 gap-y-2">
           <SummaryField label="Fecha" value={activeQuoteData.generatedDate} />
           <SummaryField label="Total de lineas" value={String(totalLinesCount)} />
@@ -1889,37 +1895,12 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
             </button>
           )}
         </div>
-        )}
-        {versionTab === 'final' && verInfoSalesforce && infoSfAbierto && jobReferencia && (
+        {verInfoSalesforce && infoSfAbierto && jobReferencia && (
           <div className="max-w-[1480px] mx-auto px-7 pb-4">
             <InfoSalesforcePanel referencia={jobReferencia} subtotal={subtotal} refreshKey={infoSfRefresh} />
           </div>
         )}
       </div>
-
-      {versionTab === 'final' ? (<>
-      {flaggedCount > 0 && !readOnly && (
-        <div className="w-full bg-[#FEF1DC] border-b border-[#FECACA]">
-          <div className="max-w-[1480px] mx-auto px-7 py-3 flex items-center gap-3">
-            <AlertTriangle className="w-4 h-4 text-[#B86C00] flex-shrink-0" />
-            <p className="text-[#92400E]" style={{ fontSize: 13, fontWeight: 500 }}>
-              {flaggedCount} {flaggedCount === 1 ? 'linea necesita' : 'lineas necesitan'} revision antes de generar el PDF.
-              Revisa las filas resaltadas, edítalas o elimínalas.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {isManualMode && (
-        <div className="w-full bg-[#EAF5FE] border-b border-[#0176D3]/20">
-          <div className="max-w-[1480px] mx-auto px-7 py-3 flex items-center gap-3">
-            <PlusCircle className="w-4 h-4 text-[#0176D3] flex-shrink-0" />
-            <p className="text-[#0176D3]" style={{ fontSize: 13, fontWeight: 500 }}>
-              Modo cotizacion manual — Agrega productos con el boton debajo para armar la cotizacion desde cero.
-            </p>
-          </div>
-        </div>
-      )}
 
       <div
         className="sticky z-[9] bg-white border-b border-[#E5E5E5]"
@@ -1940,7 +1921,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
           <div className="flex-1" />
           {renderAccionesCotizacion('abajo')}
         </div>
-        {!readOnly && seleccion.size > 0 && (
+        {versionTab === 'final' && !readOnly && seleccion.size > 0 && (
           <BarraAccionesMasivas
             cantidad={seleccionadas.length}
             aplicaValidar={aplicaValidar.length}
@@ -1953,7 +1934,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
             onQuitar={() => setSeleccion(new Set())}
           />
         )}
-        {!readOnly && paginaCompletaMarcada && posicionesFiltradas.length > posicionesPagina.length && (
+        {versionTab === 'final' && !readOnly && paginaCompletaMarcada && posicionesFiltradas.length > posicionesPagina.length && (
           <div className="bg-[#EAF5FE] text-[#014486] border-t border-[#0176D3]/10" style={{ fontSize: 12 }}>
             <div className="max-w-[1480px] mx-auto px-7 py-1.5 text-center">
               {filtroCompletoMarcado ? (
@@ -1976,6 +1957,45 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
         )}
       </div>
 
+      {jobId && (
+        <div className="w-full bg-white border-b border-[#E5E5E5] px-7 pt-3">
+          <div className="max-w-[1480px] mx-auto flex gap-1 flex-wrap">
+            {(['solicitud', 'ia', 'final', 'pdf'] as const).map((tab) => {
+              const labels: Record<VersionTab, string> = { solicitud: 'Solicitud original', ia: 'Reconocimiento IA', final: 'Versión final', pdf: 'PDF' };
+              return (
+                <button key={tab} onClick={() => setVersionTab(tab)}
+                  className={`px-4 py-2.5 transition-colors border-b-2 ${versionTab === tab ? 'border-[#0176D3] text-[#0176D3]' : 'border-transparent text-[#747474] hover:text-[#181818]'}`}
+                  style={{ fontSize: 13, fontWeight: 600 }}>
+                  {labels[tab]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {versionTab === 'final' ? (<>
+      {flaggedCount > 0 && !readOnly && (
+        <div className="w-full bg-[#FEF1DC] border-b border-[#FECACA]">
+          <div className="max-w-[1480px] mx-auto px-7 py-3 flex items-center gap-3">
+            <AlertTriangle className="w-4 h-4 text-[#B86C00] flex-shrink-0" />
+            <p className="text-[#92400E]" style={{ fontSize: 13, fontWeight: 500 }}>
+              {flaggedCount} {flaggedCount === 1 ? 'linea necesita' : 'lineas necesitan'} revision antes de generar el PDF.
+              Revisa las filas resaltadas, edítalas o elimínalas.
+            </p>
+          </div>
+        </div>
+      )}
+      {isManualMode && (
+        <div className="w-full bg-[#EAF5FE] border-b border-[#0176D3]/20">
+          <div className="max-w-[1480px] mx-auto px-7 py-3 flex items-center gap-3">
+            <PlusCircle className="w-4 h-4 text-[#0176D3] flex-shrink-0" />
+            <p className="text-[#0176D3]" style={{ fontSize: 13, fontWeight: 500 }}>
+              Modo cotizacion manual — Agrega productos con el boton debajo para armar la cotizacion desde cero.
+            </p>
+          </div>
+        </div>
+      )}
       <div className="flex-1 pt-5 bg-[#F3F3F3]">
         {tcVista !== null && (
           <div className="max-w-[1480px] mx-auto px-7 pb-4">
@@ -2257,6 +2277,23 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                 <ReconocimientoIATable lines={versionMeta} currency={activeQuoteData.currency} />
               </div>
             </div>
+          )}
+          {versionTab === 'pdf' && (
+            pdfGenerado ? (
+              <PDFPreviewScreen quoteData={pdfQuoteData} onBack={() => setVersionTab('final')} embebido />
+            ) : (
+              <div className="flex-1 pt-5 bg-[#F3F3F3] pb-8">
+                <div className="max-w-[1480px] mx-auto px-7">
+                  <div className="bg-white border border-[#E5E5E5] rounded-lg p-8 py-12 text-center">
+                    <div className="mx-auto mb-4 w-12 h-12 rounded-full bg-[#EAF5FE] flex items-center justify-center"><FileText className="w-6 h-6 text-[#0176D3]" /></div>
+                    <h2 className="text-[#181818] mb-2" style={{ fontSize: 18, fontWeight: 700 }}>El PDF todavía no se ha generado</h2>
+                    <p className="text-[#444444]" style={{ fontSize: 14, lineHeight: 1.5 }}>
+                      {isAlreadyValidated ? 'La cotización ya está validada. Oprime «Generar PDF» en los botones de acción para generarlo.' : 'Primero valida la cotización con «Validado por el usuario». Una vez validada, oprime «Generar PDF» en los botones de acción.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )
           )}
           <div className="bg-[#F3F3F3]">
             <div className="max-w-[1480px] mx-auto px-7 pt-4 pb-3">

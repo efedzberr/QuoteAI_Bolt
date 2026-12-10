@@ -124,7 +124,7 @@ export default function PrepararSqJdeModal({ job, quoteData, onRecargar, onClose
             titulo="PDF generado"
             detalle={pdfOk
               ? 'La cotización está validada y con su PDF generado.'
-              : 'Todavía no se registra el PDF de esta cotización. Cierra esta ventana y vuelve a intentar en unos segundos.'}
+              : 'El PDF todavía no se ha generado. Cierra esta ventana y oprime «Generar PDF» en los botones de acción (la cotización debe estar validada).'}
           />
 
           <Requisito

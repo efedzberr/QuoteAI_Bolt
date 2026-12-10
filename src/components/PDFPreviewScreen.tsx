@@ -14,9 +14,10 @@ import BotonSqJde from './quote/BotonSqJde';
 interface PDFPreviewScreenProps {
   quoteData: QuoteData;
   onBack: () => void;
+  embebido?: boolean;
 }
 
-function buildFileName(quoteData: QuoteData): string {
+export function nombreArchivoPdf(quoteData: QuoteData): string {
   const refNumber = quoteData.quoteReference.replace(/[^0-9]/g, '') || quoteData.quoteReference;
   const today = new Date();
   const dd = String(today.getDate()).padStart(2, '0');
@@ -25,9 +26,9 @@ function buildFileName(quoteData: QuoteData): string {
   return `Cotizacion_${refNumber}_${dd}-${mm}-${yyyy}.pdf`;
 }
 
-export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreenProps) {
+export default function PDFPreviewScreen({ quoteData, onBack, embebido }: PDFPreviewScreenProps) {
   const [viewerReady, setViewerReady] = useState(false);
-  const fileName = buildFileName(quoteData);
+  const fileName = nombreArchivoPdf(quoteData);
   const { pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig, loading: cargandoPlantilla } = useAppSettings();
   const datosPdf = useDatosPdf(quoteData.quoteReference);
   const { crearSqJde, loading: cargandoPermisos } = usePermissions();
@@ -56,9 +57,10 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
   const total = Math.round((subtotal + iva) * 100) / 100;
 
   return (
-    <div className="min-h-screen bg-gray-100 flex flex-col">
-      <Header hideHeader />
+    <div className={embebido ? 'bg-gray-100 flex flex-col' : 'min-h-screen bg-gray-100 flex flex-col'}>
+      {!embebido && <Header hideHeader />}
 
+      {!embebido && (
       <div className="bg-white border-b border-gray-200 px-8 py-4">
         <div className="flex items-center justify-between flex-wrap gap-4">
           <div className="flex items-center gap-4">
@@ -127,6 +129,7 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
         </div>
       </div>
 
+      )}
       <div className="flex-1 flex flex-col items-center p-6">
         <div className="w-full max-w-5xl flex-1 bg-white rounded-xl shadow-lg overflow-hidden border border-gray-200 relative">
           {(!viewerReady || cargandoDatos) && (
@@ -148,6 +151,7 @@ export default function PDFPreviewScreen({ quoteData, onBack }: PDFPreviewScreen
         </div>
 
         <div className="mt-4 flex items-center gap-6 text-xs text-gray-400">
+          {embebido && (<><span>{activeLines.length} partidas</span><span>Subtotal: {formatoImporte(subtotal, monedaBarra)}</span><span>Total c/IVA: {formatoImporte(total, monedaBarra)}</span></>)}
           <span>Archivo: {fileName}</span>
           <span>IVA: {formatoImporte(iva, monedaBarra)}</span>
         </div>

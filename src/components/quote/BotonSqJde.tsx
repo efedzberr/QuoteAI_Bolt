@@ -17,6 +17,9 @@ interface Props {
   conPermiso: boolean;
   /** Los permisos todavía se están leyendo. */
   cargandoPermisos: boolean;
+  compacto?: boolean;
+  refresco?: number;
+  onJobLeido?: (job: Job | null) => void;
 }
 
 type Modal =
@@ -41,18 +44,21 @@ function modalPara(r: RespuestaJde): Modal {
   }
 }
 
-export default function BotonSqJde({ referencia, quoteData, conPermiso, cargandoPermisos }: Props) {
+export default function BotonSqJde({ referencia, quoteData, conPermiso, cargandoPermisos, compacto, refresco, onJobLeido }: Props) {
   const [job, setJob] = useState<Job | null>(null);
   const [cargando, setCargando] = useState(true);
   const [revisando, setRevisando] = useState(false);
   const [modal, setModal] = useState<Modal | null>(null);
   const montado = useRef(true);
+  const onJobLeidoRef = useRef(onJobLeido);
+  onJobLeidoRef.current = onJobLeido;
 
   const recargarJob = useCallback(async () => {
     const j = await getJobByReferencia(referencia);
     if (!montado.current) return j;
     setJob(j);
     setCargando(false);
+    onJobLeidoRef.current?.(j);
     return j;
   }, [referencia]);
 
@@ -72,6 +78,10 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
     leer();
     return () => { montado.current = false; if (timer) clearTimeout(timer); };
   }, [recargarJob]);
+
+  useEffect(() => {
+    if (refresco) void recargarJob();
+  }, [refresco, recargarJob]);
 
   const listo = job?.status === 'pdf_generado' && !!job?.sf_opportunity_id && !job?.sf_sync_pendiente;
   const tieneSq = job?.jde_order_status === 'enviado' && !!job?.jde_order_number;
@@ -104,16 +114,19 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
       });
       return;
     }
-    if (!job) {
+    const vigente = await recargarJob();
+    if (!montado.current) return;
+    if (!vigente) {
       setModal({
         tipo: 'motivo',
         titulo: 'No se pudo leer la cotización',
-        mensaje: 'Cierra este aviso y vuelve a intentar. Si continúa, regresa a Validar productos y genera el PDF de nuevo.',
+        mensaje: 'Cierra este aviso y vuelve a intentar.',
       });
       return;
     }
     // Con permiso y algo pendiente: se resuelve aquí mismo, sin salir de la pantalla del PDF
-    if (!listo) {
+    const vigenteListo = vigente.status === 'pdf_generado' && !!vigente.sf_opportunity_id && !vigente.sf_sync_pendiente;
+    if (!vigenteListo) {
       setModal({ tipo: 'preparar' });
       return;
     }
@@ -165,7 +178,7 @@ export default function BotonSqJde({ referencia, quoteData, conPermiso, cargando
         disabled={ocupado}
         aria-disabled={!activo}
         title={titulo}
-        className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-lg font-semibold text-sm transition-all ${
+        className={`inline-flex items-center gap-2 rounded-lg font-semibold transition-all ${compacto ? 'px-4 py-2 text-[13px]' : 'px-6 py-2.5 text-sm'} ${
           deshabilitadoVisual
             ? `bg-gray-300 text-gray-500 ${ocupado ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-gray-400 hover:text-gray-700'}`
             : girando
