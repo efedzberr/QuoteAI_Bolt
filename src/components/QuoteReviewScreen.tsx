@@ -33,6 +33,7 @@ import type { QuoteData as QuoteDataPdf } from '../types/quote';
 import BotonSqJde from './quote/BotonSqJde';
 import BotonDescargarPdf from './quote/BotonDescargarPdf';
 import InfoJdePanel from './quote/InfoJdePanel';
+import BitacoraTecnicaTab from './quote/BitacoraTecnicaTab';
 import { sqVigente } from '../lib/jdeSq';
 import { resolverConversionUm, cantidadCatalogoDesdeCliente, esLineaConvertida, unidadesConvertibles, type OpcionUnidadLinea } from '../lib/conversionUm';
 import { aprenderUnidadesIa } from '../lib/unidadesMedida';
@@ -102,7 +103,7 @@ function formatCurrency(value: number, currency: string): string {
 export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawResponse, onApproved, onBack, onBackToPreview, pestanaInicial, onEditQuote, onEncabezadoGuardado, jobId, jobReferencia, readOnly, userEmail, salesforceAccount }: QuoteReviewScreenProps) {
   const { confidenceThreshold, pdfLogoUrl, pdfLogoWidthPx, pdfLogoHeightPx, pdfConfig, sfInstanceUrl, tcUmbralAvisoPct } = useAppSettings();
   const datosPdf = useDatosPdf(jobReferencia);
-  const { verInventario, verInfoSalesforce, crearSqJde, loading: cargandoPermisos } = usePermissions();
+  const { verInventario, verInfoSalesforce, crearSqJde, isAdmin, loading: cargandoPermisos } = usePermissions();
   const [infoSfAbierto, setInfoSfAbierto] = useState(false);
   const [infoSfRefresh, setInfoSfRefresh] = useState(0);
 
@@ -174,7 +175,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
   const [eliminarIndex, setEliminarIndex] = useState<number | null>(null);
   const [eliminarModo, setEliminarModo] = useState<'eliminar' | 'motivo'>('eliminar');
 
-  type VersionTab = 'solicitud' | 'ia' | 'final' | 'pdf';
+  type VersionTab = 'solicitud' | 'ia' | 'final' | 'pdf' | 'bitacora';
   const [versionTab, setVersionTab] = useState<VersionTab>(pestanaInicial ?? 'final');
   const [versionMeta, setVersionMeta] = useState<JobLineVersionMeta[]>([]);
   const [extraccionOriginal, setExtraccionOriginal] = useState<any[] | null>(null);
@@ -1994,8 +1995,11 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
       {jobId && (
         <div className="w-full bg-white border-b border-[#E5E5E5] px-7 pt-3">
           <div className="max-w-[1480px] mx-auto flex gap-1 flex-wrap">
-            {(['solicitud', 'ia', 'final', 'pdf'] as const).map((tab) => {
-              const labels: Record<VersionTab, string> = { solicitud: 'Solicitud original', ia: 'Reconocimiento IA', final: 'Versión final', pdf: 'PDF' };
+            {(isAdmin && jobReferencia
+              ? (['solicitud', 'ia', 'final', 'pdf', 'bitacora'] as const)
+              : (['solicitud', 'ia', 'final', 'pdf'] as const)
+            ).map((tab) => {
+              const labels: Record<VersionTab, string> = { solicitud: 'Solicitud original', ia: 'Reconocimiento IA', final: 'Versión final', pdf: 'PDF', bitacora: 'Bitácora' };
               return (
                 <button key={tab} onClick={() => setVersionTab(tab)}
                   className={`px-4 py-2.5 transition-colors border-b-2 ${versionTab === tab ? 'border-[#0176D3] text-[#0176D3]' : 'border-transparent text-[#747474] hover:text-[#181818]'}`}
@@ -2328,6 +2332,9 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                 </div>
               </div>
             )
+          )}
+          {versionTab === 'bitacora' && isAdmin && jobReferencia && (
+            <BitacoraTecnicaTab referencia={jobReferencia} />
           )}
           <div className="bg-[#F3F3F3]">
             <div className="max-w-[1480px] mx-auto px-7 pt-4 pb-3">
