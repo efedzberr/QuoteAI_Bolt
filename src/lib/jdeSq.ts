@@ -48,6 +48,8 @@ export interface RespuestaJde {
   message?: string | null;
   errores?: string[];
   advertencias?: string[];
+  /** Campos del encabezado que el administrador fijó en Ajustes (pruebas): se mandan tal cual en todas las SQ. */
+  valoresFijos?: string[];
   ambiente?: 'mock' | 'pruebas' | 'produccion';
   simulado?: boolean;
   resumen?: ResumenSqJde;

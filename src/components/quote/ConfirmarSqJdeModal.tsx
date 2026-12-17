@@ -119,6 +119,12 @@ export default function ConfirmarSqJdeModal({ referencia, respuesta, onClose, on
               </div>
             )}
 
+            {respuesta.valoresFijos && respuesta.valoresFijos.length > 0 && (
+              <div className="rounded-lg px-4 py-3 mb-3 bg-[#FEF1DC] text-[#8C4B02]" style={{ fontSize: 12, lineHeight: 1.5 }} role="alert">
+                <strong>Valores fijos de prueba:</strong> {respuesta.valoresFijos.join(', ')}. Estos campos no salen de la cotización ni de Salesforce: se mandan con el valor configurado en Ajustes › JD Edwards · Valores fijos.
+              </div>
+            )}
+
             {nuevaSq && (
               <div className="rounded-lg px-4 py-3 mb-3 bg-[#FEDED7] text-[#BA0517]" style={{ fontSize: 12, lineHeight: 1.5 }}>
                 Esta cotización ya tiene la SQ {resumen?.ordenAnterior}. JD Edwards no cancela ni actualiza órdenes: la SQ anterior seguirá activa y debe cancelarse manualmente en JD Edwards.

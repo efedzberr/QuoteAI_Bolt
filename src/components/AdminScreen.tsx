@@ -5,6 +5,7 @@ import GeneralSettingsTab from './admin/GeneralSettingsTab';
 import PdfConfigTab from './admin/PdfConfigTab';
 import SfOportunidadTab from './admin/SfOportunidadTab';
 import MonedasTab from './admin/MonedasTab';
+import JdeValoresFijosTab from './admin/JdeValoresFijosTab';
 import UsersTab from './admin/UsersTab';
 import PerfilesTab from './admin/PerfilesTab';
 import RolesTab from './admin/RolesTab';
@@ -15,7 +16,7 @@ interface AdminScreenProps {
   onBack: () => void;
 }
 
-type AdminItemId = 'users' | 'profiles' | 'roles' | 'general' | 'pdf' | 'sf_oportunidad' | 'monedas' | `obj_${string}`;
+type AdminItemId = 'users' | 'profiles' | 'roles' | 'general' | 'pdf' | 'sf_oportunidad' | 'monedas' | 'jde_fijos' | `obj_${string}`;
 
 interface MenuItem { id: AdminItemId; label: string; adminOnly?: boolean; soon?: boolean; objectId?: string }
 interface MenuSection { id: string; label: string; items: MenuItem[] }
@@ -37,6 +38,7 @@ const MENU: MenuSection[] = [
       { id: 'pdf', label: 'PDF de cotización', adminOnly: true },
       { id: 'sf_oportunidad', label: 'Salesforce · Oportunidad', adminOnly: true },
       { id: 'monedas', label: 'Monedas y tipo de cambio', adminOnly: true },
+      { id: 'jde_fijos', label: 'JD Edwards · Valores fijos', adminOnly: true },
     ],
   },
 ];
@@ -181,6 +183,7 @@ export default function AdminScreen(_props: AdminScreenProps) {
               {active === 'pdf' && isAdmin && <PdfConfigTab onToast={handleToast} />}
               {active === 'sf_oportunidad' && isAdmin && <SfOportunidadTab onToast={handleToast} />}
               {active === 'monedas' && isAdmin && <MonedasTab onToast={handleToast} />}
+              {active === 'jde_fijos' && isAdmin && <JdeValoresFijosTab onToast={handleToast} />}
               {active === 'users' && isAdmin && <UsersTab onToast={handleToast} />}
               {active === 'profiles' && isAdmin && <PerfilesTab onToast={handleToast} />}
               {active === 'roles' && isAdmin && <RolesTab onToast={handleToast} />}
