@@ -1,11 +1,14 @@
+import type { OrigenSolicitud } from '../../lib/jobs';
 import type { JobLineVersionMeta } from '../../lib/jobLines';
 
 interface Props {
   rows: Record<string, any>[] | null;
   fallbackLines: JobLineVersionMeta[];
+  origenSolicitud?: OrigenSolicitud | null;
+  textoOriginal?: string | null;
 }
 
-export default function SolicitudOriginalTable({ rows, fallbackLines }: Props) {
+export default function SolicitudOriginalTable({ rows, fallbackLines, origenSolicitud, textoOriginal }: Props) {
   const useFallback = !rows || rows.length === 0;
   const displayRows = useFallback
     ? fallbackLines.map((fl, i) => ({
@@ -23,7 +26,7 @@ export default function SolicitudOriginalTable({ rows, fallbackLines }: Props) {
         cantidad: r.Cant ?? r.cantidad ?? r.quantity ?? '',
       }));
 
-  if (displayRows.length === 0) {
+  if (displayRows.length === 0 && !textoOriginal) {
     return (
       <div className="px-7 py-16 text-center">
         <p className="text-[#747474]" style={{ fontSize: 13 }}>
@@ -45,9 +48,17 @@ export default function SolicitudOriginalTable({ rows, fallbackLines }: Props) {
       )}
 
       <p className="text-[#747474] mb-3" style={{ fontSize: 12, lineHeight: 1.5 }}>
-        Lo que se ley&oacute; del archivo del cliente, antes de cualquier correcci&oacute;n. Solo consulta.
+        Lo que se leyó {origenSolicitud === 'texto_pegado' ? 'del texto pegado' : origenSolicitud === 'imagen_pegada' ? 'de la imagen pegada' : 'del archivo del cliente'}, antes de cualquier corrección. Solo consulta.
+        <span className="ml-2 rounded-full bg-[#EAF5FE] px-2 py-1 text-[#0176D3]">{origenSolicitud === 'texto_pegado' ? 'Texto pegado' : origenSolicitud === 'imagen_pegada' ? 'Imagen pegada' : 'Archivo'}</span>
         <span className="ml-2 font-semibold text-[#444444]">{displayRows.length} renglones</span>
       </p>
+
+      {textoOriginal && (
+        <details className="mb-4 rounded-xl border border-[#E5E5E5] bg-white p-4">
+          <summary className="cursor-pointer text-sm font-semibold text-[#444444]">Texto original de la solicitud</summary>
+          <pre className="mt-4 whitespace-pre-wrap break-words text-sm text-[#181818] leading-relaxed">{textoOriginal}</pre>
+        </details>
+      )}
 
       <div className="border border-[#E5E5E5] rounded-xl overflow-hidden bg-white">
         <table className="w-full text-left" style={{ fontFamily: "'Manrope', sans-serif" }}>

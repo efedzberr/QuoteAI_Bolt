@@ -19,7 +19,7 @@ import ComentarioMasivoModal from './quote/ComentarioMasivoModal';
 import BarraAccionesMasivas from './quote/BarraAccionesMasivas';
 import PaginadorLineas from './quote/PaginadorLineas';
 import { ChipsFiltroLineas, FILTROS_LINEAS, type FiltroLineas } from './quote/FiltrosLineas';
-import { updateJobProgreso, updateJobStatus, getJobByReferencia, type Job } from '../lib/jobs';
+import { updateJobProgreso, updateJobStatus, getJobByReferencia, type Job, type OrigenSolicitud } from '../lib/jobs';
 import { fetchDisponibilidadArticulos, fijarGrupoCotizacion, type MapaDisponibilidad } from '../lib/disponibilidad';
 import { fetchInventarioArticulos, type InventarioArticulo } from '../lib/inventario';
 import CampoEncabezadoEditable from './quote/CampoEncabezadoEditable';
@@ -179,6 +179,23 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
   const [versionTab, setVersionTab] = useState<VersionTab>(pestanaInicial ?? 'final');
   const [versionMeta, setVersionMeta] = useState<JobLineVersionMeta[]>([]);
   const [extraccionOriginal, setExtraccionOriginal] = useState<any[] | null>(null);
+  const [origenSolicitud, setOrigenSolicitud] = useState<OrigenSolicitud | null>(null);
+  const [textoOriginal, setTextoOriginal] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOrigenSolicitud(null);
+    setTextoOriginal(null);
+    if (!jobId) return;
+    let vigente = true;
+    supabase.from('jobs').select('origen_solicitud, texto_original').eq('id', jobId).single()
+      .then(({ data, error }) => {
+        if (error) { console.error('[solicitud] origen no disponible:', error); return; }
+        if (!vigente) return;
+        setOrigenSolicitud(data?.origen_solicitud ?? null);
+        setTextoOriginal(data?.texto_original ?? null);
+      });
+    return () => { vigente = false; };
+  }, [jobId]);
 
   useEffect(() => {
     fetchMotivosEliminacion().then(setMotivos);
@@ -2305,7 +2322,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
           {versionTab === 'solicitud' && (
             <div className="flex-1 pt-5 bg-[#F3F3F3] pb-8">
               <div className="max-w-[1480px] mx-auto">
-                <SolicitudOriginalTable rows={extraccionOriginal} fallbackLines={versionMeta} />
+                <SolicitudOriginalTable rows={extraccionOriginal} fallbackLines={versionMeta} origenSolicitud={origenSolicitud} textoOriginal={textoOriginal} />
               </div>
             </div>
           )}

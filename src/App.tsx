@@ -17,7 +17,7 @@ import { useAuth } from './hooks/useAuth';
 import { supabase, isPasswordSetupRedirect, confirmLinkParams } from './lib/supabase';
 import MfaEnroll from './components/MfaEnroll';
 import MfaVerify from './components/MfaVerify';
-import { createJob, updateJobPayload, updateJobPayloadDebounced, updateJobStatus, reopenJobForEdit, saveExtraccionOriginal, getJobByReferencia } from './lib/jobs';
+import { createJob, updateJobPayload, updateJobPayloadDebounced, updateJobStatus, reopenJobForEdit, saveExtraccionOriginal, getJobByReferencia, guardarOrigenSolicitud, type OrigenSolicitud } from './lib/jobs';
 import { createJobLines, fetchJobLines, type JobLine } from './lib/jobLines';
 import type { Job } from './lib/jobs';
 import type { UnidadesResueltas } from './lib/unidadesMedida';
@@ -157,6 +157,8 @@ function normalizeResponse(data: any, customerName: string): any {
 }
 
 interface UploadData {
+  origenSolicitud?: OrigenSolicitud;
+  textoOriginal?: string | null;
   customerName: string;
   projectName: string;
   rows: Record<string, any>[];
@@ -265,7 +267,7 @@ function App() {
     return () => { sub.subscription.unsubscribe(); };
   }, []);
 
-  const handleExtractionComplete = useCallback((rows: any[], customerName: string, projectNameArg: string) => {
+  const handleExtractionComplete = useCallback((rows: any[], customerName: string, projectNameArg: string, captura?: { origenSolicitud: OrigenSolicitud; textoOriginal?: string | null }) => {
     // Anti-duplicate: if we already have a jobId for this session, skip
     if (jobId) return;
 
@@ -299,6 +301,7 @@ function App() {
         }));
         createJobLines(job.id, jobLines);
         saveExtraccionOriginal(job.id, rows);
+        guardarOrigenSolicitud({ id: job.id }, captura?.origenSolicitud || 'archivo', captura?.textoOriginal);
       }
     });
   }, [jobId, projectName]);
@@ -317,6 +320,7 @@ function App() {
       updateJobStatus(jobReferencia, 'revision_datos');
       // Copia de la cuenta de Salesforce elegida: de ahí toma el PDF los datos del cliente
       if (data.salesforceAccount) guardarCuentaCotizacion(jobReferencia, data.salesforceAccount);
+      guardarOrigenSolicitud({ referencia: jobReferencia }, data.origenSolicitud || 'archivo', data.textoOriginal);
     }
   }, [jobReferencia]);
 
@@ -574,6 +578,7 @@ function App() {
         setJobId(job.id);
         // La cotización nueva conserva la cuenta de la original
         if (reexecJob.cuenta_sf) guardarCuentaCotizacion(newRef, reexecJob.cuenta_sf);
+        guardarOrigenSolicitud({ id: job.id }, reexecJob.origen_solicitud || 'archivo', reexecJob.texto_original);
         if (reexecJob.extraccion_original) {
           saveExtraccionOriginal(job.id, reexecJob.extraccion_original);
         }

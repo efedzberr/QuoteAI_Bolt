@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect, DragEvent } from 'react';
-import { Upload, Check, X, Lock, FileSpreadsheet, FileText, Image, Search, Loader2 } from 'lucide-react';
+import { Upload, Check, X, Lock, FileSpreadsheet, FileText, Image, Search, Loader2, ClipboardPaste } from 'lucide-react';
 import Header from './Header';
 import DebugPanel from './DebugPanel';
 import { useDebugLogs } from '../hooks/useDebugLogs';
@@ -19,7 +19,30 @@ interface SalesforceAccount {
   ownerId: string;
 }
 
+export interface OrigenCaptura {
+  origenSolicitud: 'archivo' | 'texto_pegado' | 'imagen_pegada';
+  textoOriginal?: string | null;
+}
+
+function normalizarTextoPegado(texto: string): string {
+  return texto.replace(/\r\n?/g, '\n').replace(/[\u00a0\u2007\u202f]/g, ' ').replace(/[\u200b-\u200d\ufeff]/g, '').trim();
+}
+
+function textoParaExtraer(texto: string): string {
+  return texto.split('\n').map(linea => linea
+    .replace(/^\s*\[[^\]]+\]\s*[^:]+:\s*/, '')
+    .replace(/^\s*\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4},?\s+\d{1,2}:\d{2}(?:\s*[ap]\.?\s*m\.?)?\s*-\s*[^:]+:\s*/i, '')).join('\n').trim();
+}
+
+function marcaTiempo(): string {
+  const fecha = new Date();
+  const dos = (numero: number) => String(numero).padStart(2, '0');
+  return `${fecha.getFullYear()}${dos(fecha.getMonth() + 1)}${dos(fecha.getDate())}-${dos(fecha.getHours())}${dos(fecha.getMinutes())}`;
+}
+
 interface ParsedData {
+  origenSolicitud?: OrigenCaptura['origenSolicitud'];
+  textoOriginal?: string | null;
   customerName: string;
   projectName: string;
   salesforceAccount?: SalesforceAccount;
@@ -30,7 +53,7 @@ interface ParsedData {
 
 interface QuoteUploadScreenProps {
   onFileReady: (data: ParsedData) => void;
-  onExtractionComplete?: (rows: any[], customerName: string, projectName: string) => void;
+  onExtractionComplete?: (rows: any[], customerName: string, projectName: string, captura?: OrigenCaptura) => void;
   onCreateManualQuote: (customerName: string, projectName: string, salesforceAccount?: SalesforceAccount) => void;
   onOpenAdmin?: () => void;
   onBackToHome?: () => void;
@@ -60,6 +83,10 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
   const [fractionalRows, setFractionalRows] = useState<FractionalRow[] | null>(null);
   const [hojas, setHojas] = useState<{ nombre: string; filas: number; encabezado: boolean; muestra: string[] }[]>([]);
   const [hojaSeleccionada, setHojaSeleccionada] = useState<string | null>(null);
+  const [pestanaEntrada, setPestanaEntrada] = useState<'archivo' | 'texto'>('archivo');
+  const [textoPegado, setTextoPegado] = useState('');
+  const [errorTexto, setErrorTexto] = useState<string | null>(null);
+  const origenRef = useRef<OrigenCaptura>({ origenSolicitud: 'archivo' });
   const extractionNotifiedRef = useRef(!!initialRows && initialRows.length > 0);
   const { logs, clearLogs } = useDebugLogs();
 
@@ -139,7 +166,7 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
     if (!customerName.trim()) return;
     if (!projectName.trim()) return;
     extractionNotifiedRef.current = true;
-    onExtractionComplete?.(parsedRows, customerName.trim(), projectName.trim());
+    onExtractionComplete?.(parsedRows, customerName.trim(), projectName.trim(), origenRef.current);
   }, [parseStatus, parsedRows, customerName, projectName, onExtractionComplete]);
 
   const detectFractionalRows = useCallback((rows: any[]): FractionalRow[] => {
@@ -256,7 +283,9 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
     }
   }, [detectFractionalRows]);
 
-  const processFile = useCallback((file: File) => {
+  const processFile = useCallback((file: File, captura: OrigenCaptura = { origenSolicitud: 'archivo' }) => {
+    origenRef.current = captura;
+    extractionNotifiedRef.current = false;
     const extension = file.name.split('.').pop()?.toLowerCase();
 
     if (!extension || !SUPPORTED_EXTENSIONS.includes(extension)) {
@@ -347,6 +376,44 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
     extractViaRailway(selectedFile, nombre);
   }, [selectedFile, hojaSeleccionada, extractViaRailway]);
 
+  const handleProcesarTexto = () => {
+    const original = normalizarTextoPegado(textoPegado);
+    const contenido = textoParaExtraer(original);
+    if (original.length > 50000) { setErrorTexto('El texto no debe superar 50,000 caracteres.'); return; }
+    if (contenido.length < 3) { setErrorTexto('Pega al menos 3 caracteres con la solicitud de productos.'); return; }
+    setErrorTexto(null);
+    processFile(new File([contenido], `solicitud-${marcaTiempo()}.txt`, { type: 'text/plain' }), { origenSolicitud: 'texto_pegado', textoOriginal: original });
+  };
+
+  useEffect(() => {
+    const pegar = (evento: ClipboardEvent) => {
+      if (parseStatus === 'processing') return;
+      const elemento = evento.target;
+      if (elemento instanceof HTMLElement && (elemento.closest('input, textarea, select') || elemento.isContentEditable)) return;
+      const portapapeles = evento.clipboardData;
+      if (!portapapeles) return;
+      const texto = portapapeles.getData('text/plain');
+      if (texto.trim()) {
+        evento.preventDefault();
+        setPestanaEntrada('texto');
+        setTextoPegado(anterior => anterior ? `${anterior}\n${texto}` : texto);
+        setErrorTexto(null);
+        return;
+      }
+      const imagen = Array.from(portapapeles.items).find(item => ['image/png', 'image/jpeg', 'image/webp'].includes(item.type));
+      const archivo = imagen?.getAsFile();
+      if (!archivo) return;
+      evento.preventDefault();
+      setPestanaEntrada('archivo');
+      const extension = archivo.type === 'image/jpeg' ? 'jpg' : archivo.type === 'image/webp' ? 'webp' : 'png';
+      processFile(new File([archivo], `imagen-${marcaTiempo()}.${extension}`, { type: archivo.type }), { origenSolicitud: 'imagen_pegada' });
+    };
+    document.addEventListener('paste', pegar);
+    return () => document.removeEventListener('paste', pegar);
+  }, [parseStatus, processFile]);
+
+  const renglonesTexto = textoPegado.split(/\r?\n/).filter(linea => linea.trim()).length;
+
   const handleCreateManual = () => {
     if (!projectName.trim()) {
       setManualError('Escribe el nombre del proyecto.');
@@ -368,6 +435,7 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
       projectName: projectName.trim(),
       salesforceAccount: selectedAccount || undefined,
       rows: parsedRows,
+      ...origenRef.current,
     });
   };
 
@@ -400,7 +468,7 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
               className="text-[#747474] mt-2 max-w-[640px]"
               style={{ fontFamily: "'Manrope', sans-serif", fontSize: 14 }}
             >
-              Sube una orden de compra o lista de productos y la procesaremos por ti.
+              Sube un archivo o pega el texto de una solicitud y la procesaremos por ti.
             </p>
           </div>
         </div>
@@ -527,11 +595,33 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
                 className="block uppercase mb-2 text-[#747474]"
                 style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em' }}
               >
-                Archivo de la cotización
+                Solicitud de cotización
               </label>
 
+              <div className="flex gap-2 mb-4" role="tablist" aria-label="Origen de la solicitud">
+                {(['archivo', 'texto'] as const).map(tab => (
+                  <button key={tab} type="button" role="tab" aria-selected={pestanaEntrada === tab} disabled={parseStatus === 'processing'} onClick={() => setPestanaEntrada(tab)} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold ${pestanaEntrada === tab ? 'bg-[#EAF5FE] text-[#0176D3]' : 'bg-[#F3F3F3] text-[#444444]'}`}>
+                    {tab === 'archivo' ? <Upload className="w-4 h-4" /> : <ClipboardPaste className="w-4 h-4" />}
+                    {tab === 'archivo' ? 'Subir archivo' : 'Pegar texto'}
+                  </button>
+                ))}
+              </div>
+              {pestanaEntrada === 'texto' && (
+                <div className="mb-4 space-y-3">
+                  <label htmlFor="texto-solicitud" className="block text-sm text-[#444444]">Texto de la solicitud</label>
+                  <textarea id="texto-solicitud" value={textoPegado} disabled={parseStatus === 'processing'} onChange={evento => { setTextoPegado(evento.target.value); setErrorTexto(null); }} rows={10} placeholder="Pega aquí la lista de productos, un correo o una conversación de WhatsApp." className="w-full rounded-lg border border-[#E5E5E5] p-4 text-sm text-[#181818] leading-relaxed focus:outline-none focus:border-[#0176D3]" />
+                  <p className="text-xs text-[#747474]">{textoPegado.length.toLocaleString('es-MX')} caracteres · {renglonesTexto} renglones · Máximo 50,000 caracteres</p>
+                  <p className="text-xs text-[#747474]">El texto se procesa solo al pulsar «Procesar texto». También puedes pegar una imagen fuera de los campos para procesarla directamente.</p>
+                  {errorTexto && <p role="alert" className="text-sm text-[#BA0517]">{errorTexto}</p>}
+                  <div className="flex gap-2">
+                    <button type="button" disabled={parseStatus === 'processing'} onClick={handleProcesarTexto} className="rounded-lg bg-[#0176D3] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Procesar texto</button>
+                    <button type="button" disabled={parseStatus === 'processing'} onClick={() => { setTextoPegado(''); setErrorTexto(null); }} className="rounded-lg border border-[#E5E5E5] px-4 py-2 text-sm text-[#444444]">Limpiar texto</button>
+                  </div>
+                </div>
+              )}
+
               {/* Upload Zone */}
-              {!selectedFile && parseStatus !== 'success' && (
+              {pestanaEntrada === 'archivo' && !selectedFile && parseStatus !== 'success' && (
                 <div
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
@@ -741,7 +831,7 @@ export default function QuoteUploadScreen({ onFileReady, onExtractionComplete, o
               </h3>
               <ol className="space-y-3.5">
                 {[
-                  { n: 1, t: 'Sube tu archivo', d: 'Aceptamos PDF, Excel, Word e imágenes' },
+                  { n: 1, t: 'Sube un archivo o pega texto', d: 'Aceptamos PDF, Excel, Word, imágenes y texto de solicitudes' },
                   { n: 2, t: 'Lectura automática', d: 'Nuestra IA identifica productos del catálogo' },
                   { n: 3, t: 'Revisa y envía', d: 'Confirma los items y genera la cotización' },
                 ].map(step => (

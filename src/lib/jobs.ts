@@ -1,5 +1,7 @@
 import { supabase } from './supabase';
 
+export type OrigenSolicitud = 'archivo' | 'texto_pegado' | 'imagen_pegada';
+
 export type JobStatus =
   | 'nueva_solicitud' | 'extraccion' | 'extraccion_completada' | 'revision_datos'
   | 'matching' | 'matching_completado' | 'validacion' | 'generacion'
@@ -27,6 +29,8 @@ export interface Job {
   nombre_proyecto?: string | null;
   owner?: { id: string; full_name: string | null; email: string } | null;
   extraccion_original?: any[] | null;
+  origen_solicitud?: OrigenSolicitud | null;
+  texto_original?: string | null;
   sf_sync_pendiente?: boolean;
   /** Copia de la cuenta de Salesforce elegida al capturar la cotización (la usa el PDF). */
   cuenta_sf?: Record<string, unknown> | null;
@@ -232,6 +236,15 @@ export async function saveExtraccionOriginal(jobId: string, rows: Record<string,
     .update({ extraccion_original: clean })
     .eq('id', jobId);
   if (error) console.error('[jobs] saveExtraccionOriginal error:', error);
+}
+
+export async function guardarOrigenSolicitud(filtro: { id: string } | { referencia: string }, origen: OrigenSolicitud, textoOriginal?: string | null): Promise<void> {
+  const columna = 'id' in filtro ? 'id' : 'referencia';
+  const valor = 'id' in filtro ? filtro.id : filtro.referencia;
+  const { error } = await supabase.from('jobs')
+    .update({ origen_solicitud: origen, texto_original: textoOriginal ?? null })
+    .eq(columna, valor);
+  if (error) console.error('[jobs] guardarOrigenSolicitud error:', error);
 }
 
 export async function deleteJobCascade(jobId: string): Promise<boolean> {
