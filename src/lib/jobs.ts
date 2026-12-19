@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { lineasDesdeExtraccion, reemplazarJobLines } from './jobLines';
 
 export type OrigenSolicitud = 'archivo' | 'texto_pegado' | 'imagen_pegada';
 
@@ -245,6 +246,65 @@ export async function guardarOrigenSolicitud(filtro: { id: string } | { referenc
     .update({ origen_solicitud: origen, texto_original: textoOriginal ?? null })
     .eq(columna, valor);
   if (error) console.error('[jobs] guardarOrigenSolicitud error:', error);
+}
+
+/** Etapas en las que la cotización todavía no pasa por matching: su lectura se puede reemplazar. */
+const ETAPAS_ANTES_DE_MATCHING: JobStatus[] = ['nueva_solicitud', 'extraccion', 'extraccion_completada', 'revision_datos'];
+
+/**
+ * El ejecutivo quitó el archivo (o el texto) y procesó otro en la misma cotización:
+ * la lectura nueva reemplaza a la anterior (líneas, renglones guardados, solicitud original y origen).
+ * No hace nada si la cotización ya pasó por matching. Devuelve true solo si todo se guardó.
+ */
+export async function reemplazarExtraccion(
+  jobId: string,
+  rows: Record<string, any>[],
+  origen?: { origen: OrigenSolicitud; textoOriginal: string | null }
+): Promise<boolean> {
+  const { data: job, error: errorJob } = await supabase
+    .from('jobs')
+    .select('status')
+    .eq('id', jobId)
+    .maybeSingle();
+  if (errorJob || !job) {
+    console.error('[jobs] reemplazarExtraccion: no se pudo leer la cotización:', errorJob);
+    return false;
+  }
+  if (!ETAPAS_ANTES_DE_MATCHING.includes(job.status as JobStatus)) {
+    console.warn('[jobs] reemplazarExtraccion: la cotización ya pasó por matching, no se reemplaza. Estatus:', job.status);
+    return false;
+  }
+
+  const lineasOk = await reemplazarJobLines(jobId, lineasDesdeExtraccion(jobId, rows));
+
+  // Mismo formato que al crear la cotización: los renglones tal como se leyeron
+  const { error: errorPayload } = await supabase
+    .from('jobs')
+    .update({ payload: rows, total_lineas: rows.length, updated_at: new Date().toISOString() })
+    .eq('id', jobId);
+  if (errorPayload) console.error('[jobs] reemplazarExtraccion payload error:', errorPayload);
+
+  await saveExtraccionOriginal(jobId, rows);
+  if (origen) await guardarOrigenSolicitud({ id: jobId }, origen.origen, origen.textoOriginal);
+
+  return lineasOk && !errorPayload;
+}
+
+/**
+ * Cliente y proyecto definitivos al dar clic en «Revisar Extracción».
+ * La cotización se crea en cuanto hay lectura, cliente y proyecto; si el ejecutivo cargó primero
+ * el archivo y escribió después, quedó guardada con la primera letra que tecleó.
+ */
+export async function guardarClienteYProyecto(referencia: string, cliente: string, nombreProyecto: string): Promise<void> {
+  const cambios: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (cliente.trim()) cambios.cliente = cliente.trim();
+  if (nombreProyecto.trim()) cambios.nombre_proyecto = nombreProyecto.trim();
+  if (!cambios.cliente && !cambios.nombre_proyecto) return;
+  const { error } = await supabase
+    .from('jobs')
+    .update(cambios)
+    .eq('referencia', referencia);
+  if (error) console.error('[jobs] guardarClienteYProyecto error:', error);
 }
 
 export async function deleteJobCascade(jobId: string): Promise<boolean> {

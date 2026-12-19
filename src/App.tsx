@@ -17,8 +17,8 @@ import { useAuth } from './hooks/useAuth';
 import { supabase, isPasswordSetupRedirect, confirmLinkParams } from './lib/supabase';
 import MfaEnroll from './components/MfaEnroll';
 import MfaVerify from './components/MfaVerify';
-import { createJob, updateJobPayload, updateJobPayloadDebounced, updateJobStatus, reopenJobForEdit, saveExtraccionOriginal, getJobByReferencia, guardarOrigenSolicitud, type OrigenSolicitud } from './lib/jobs';
-import { createJobLines, fetchJobLines, type JobLine } from './lib/jobLines';
+import { createJob, updateJobPayload, updateJobPayloadDebounced, updateJobStatus, reopenJobForEdit, saveExtraccionOriginal, getJobByReferencia, guardarOrigenSolicitud, reemplazarExtraccion, guardarClienteYProyecto, type OrigenSolicitud } from './lib/jobs';
+import { createJobLines, fetchJobLines, lineasDesdeExtraccion, type JobLine } from './lib/jobLines';
 import type { Job } from './lib/jobs';
 import type { UnidadesResueltas } from './lib/unidadesMedida';
 import { cambiarClienteCotizacion, type CuentaSalesforce } from './lib/encabezadoCotizacion';
@@ -268,8 +268,13 @@ function App() {
   }, []);
 
   const handleExtractionComplete = useCallback((rows: any[], customerName: string, projectNameArg: string, captura?: { origenSolicitud: OrigenSolicitud; textoOriginal?: string | null }) => {
-    // Anti-duplicate: if we already have a jobId for this session, skip
-    if (jobId) return;
+    const origen = { origen: captura?.origenSolicitud || 'archivo' as const, textoOriginal: captura?.textoOriginal ?? null };
+    // La cotización ya existe: el ejecutivo quitó el archivo (o el texto) y procesó otro.
+    // La lectura nueva reemplaza a la anterior en la MISMA cotización; no se crea otra.
+    if (jobId) {
+      reemplazarExtraccion(jobId, rows, origen);
+      return;
+    }
 
     const upperCustomer = customerName.toLocaleUpperCase('es-MX');
     const ref = `QAI-${Date.now()}`;
@@ -281,25 +286,7 @@ function App() {
         setJobId(job.id);
         updateJobStatus(ref, 'extraccion');
         updateJobPayloadDebounced(ref, rows, rows.length);
-        const jobLines = rows.map((row, i) => ({
-          job_id: job.id,
-          line_index: i,
-          codigo_original: row.Codigo || row.codigo || null,
-          descripcion_original: row.Descripcion || row.descripcion || row.original_text || null,
-          unidad_original: row.Unid || row.unidad || null,
-          cantidad: parseFloat(row.Cant || row.cantidad || '1') || 1,
-          producto_codigo: null,
-          producto_descripcion: null,
-          unidad_medida: null,
-          precio_unitario: null,
-          confianza: null,
-          origen: 'auto' as const,
-          estado: 'pendiente' as const,
-          requiere_revision: false,
-          total_linea: null,
-          notas: null,
-        }));
-        createJobLines(job.id, jobLines);
+        createJobLines(job.id, lineasDesdeExtraccion(job.id, rows));
         saveExtraccionOriginal(job.id, rows);
         guardarOrigenSolicitud({ id: job.id }, captura?.origenSolicitud || 'archivo', captura?.textoOriginal);
       }
@@ -318,6 +305,8 @@ function App() {
 
     if (jobReferencia) {
       updateJobStatus(jobReferencia, 'revision_datos');
+      // Cliente y proyecto definitivos: la cotización pudo crearse cuando el ejecutivo apenas iba en la primera letra
+      guardarClienteYProyecto(jobReferencia, upperCustomer, data.projectName || '');
       // Copia de la cuenta de Salesforce elegida: de ahí toma el PDF los datos del cliente
       if (data.salesforceAccount) guardarCuentaCotizacion(jobReferencia, data.salesforceAccount);
       guardarOrigenSolicitud({ referencia: jobReferencia }, data.origenSolicitud || 'archivo', data.textoOriginal);

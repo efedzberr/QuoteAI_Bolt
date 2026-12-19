@@ -49,6 +49,57 @@ export async function createJobLines(jobId: string, lines: JobLineInsert[]): Pro
   }
 }
 
+/** Líneas iniciales (todavía sin producto) de una lectura recién extraída: una por renglón, en el mismo orden. */
+export function lineasDesdeExtraccion(jobId: string, rows: Record<string, any>[]): JobLineInsert[] {
+  return rows.map((row, i) => ({
+    job_id: jobId,
+    line_index: i,
+    codigo_original: row.Codigo || row.codigo || null,
+    descripcion_original: row.Descripcion || row.descripcion || row.original_text || null,
+    unidad_original: row.Unid || row.unidad || null,
+    cantidad: parseFloat(row.Cant || row.cantidad || '1') || 1,
+    producto_codigo: null,
+    producto_descripcion: null,
+    unidad_medida: null,
+    precio_unitario: null,
+    confianza: null,
+    origen: 'auto' as const,
+    estado: 'pendiente' as const,
+    requiere_revision: false,
+    total_linea: null,
+    notas: null,
+  }));
+}
+
+/**
+ * Reemplaza TODAS las líneas de una cotización por las de una lectura nueva.
+ * Solo para cotizaciones que no han pasado por matching: quien la llama lo valida antes.
+ */
+export async function reemplazarJobLines(jobId: string, lines: JobLineInsert[]): Promise<boolean> {
+  const { error } = await supabase
+    .from('job_lines')
+    .delete()
+    .eq('job_id', jobId);
+  if (error) {
+    console.error('[jobLines] reemplazarJobLines delete error:', error);
+    return false;
+  }
+
+  let ok = true;
+  for (let i = 0; i < lines.length; i += BATCH_SIZE) {
+    const batch = lines.slice(i, i + BATCH_SIZE);
+    // upsert y no insert: si alguna línea anterior no se pudo borrar, se sobrescribe en lugar de fallar
+    const { error: errorLote } = await supabase
+      .from('job_lines')
+      .upsert(batch, { onConflict: 'job_id,line_index' });
+    if (errorLote) {
+      console.error('[jobLines] reemplazarJobLines batch error:', errorLote);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 export async function upsertJobLine(
   jobId: string,
   lineIndex: number,
