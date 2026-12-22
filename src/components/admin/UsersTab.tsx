@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Search, X, UserPlus, Shield, Ban, CheckCircle, KeyRound, MoreHorizontal, Users, Trash2, Pencil, Mail, Copy, Loader2, RefreshCw, Smartphone, Eye, ShieldOff, ShieldCheck } from 'lucide-react';
+import { Search, X, UserPlus, Shield, Ban, CheckCircle, KeyRound, MoreHorizontal, Users, Trash2, Pencil, Mail, Copy, Loader2, RefreshCw, Smartphone, Eye, ShieldOff, ShieldCheck, Upload } from 'lucide-react';
+import CargaMasivaUsuariosModal from './CargaMasivaUsuariosModal';
 import { iniciarVistaComo } from '../../lib/vistaComo';
 import { useAuth } from '../../hooks/useAuth';
 import { callAdminUsers, type AdminUserRow, type LinkResult } from '../../lib/adminUsers';
@@ -9,17 +10,17 @@ interface UsersTabProps {
   onToast: (message: string, type: 'success' | 'error') => void;
 }
 
-const field = 'w-full h-10 px-3 border border-rule rounded-lg text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft transition';
-const label = 'block text-xs font-semibold text-ink-soft uppercase tracking-wide mb-1.5';
-const primaryBtn = 'inline-flex items-center justify-center gap-2 h-10 px-4 bg-brand text-white font-semibold text-sm rounded-lg hover:bg-brand-deep disabled:opacity-60 disabled:cursor-not-allowed transition-colors';
-const secondaryBtn = 'inline-flex items-center justify-center gap-2 h-10 px-4 bg-white text-ink-soft font-semibold text-sm rounded-lg border border-rule hover:bg-rule-soft disabled:opacity-60 transition-colors';
+export const field = 'w-full h-10 px-3 border border-rule rounded-lg text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft transition';
+export const label = 'block text-xs font-semibold text-ink-soft uppercase tracking-wide mb-1.5';
+export const primaryBtn = 'inline-flex items-center justify-center gap-2 h-10 px-4 bg-brand text-white font-semibold text-sm rounded-lg hover:bg-brand-deep disabled:opacity-60 disabled:cursor-not-allowed transition-colors';
+export const secondaryBtn = 'inline-flex items-center justify-center gap-2 h-10 px-4 bg-white text-ink-soft font-semibold text-sm rounded-lg border border-rule hover:bg-rule-soft disabled:opacity-60 transition-colors';
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function Modal({ title, subtitle, onClose, children, width = 'max-w-lg' }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; width?: string }) {
+export function Modal({ title, subtitle, onClose, children, width = 'max-w-lg' }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; width?: string }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
@@ -55,6 +56,7 @@ export default function UsersTab({ onToast }: UsersTabProps) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [showCargaMasiva, setShowCargaMasiva] = useState(false);
   const [editUser, setEditUser] = useState<AdminUserRow | null>(null);
   const [deleteUser, setDeleteUser] = useState<AdminUserRow | null>(null);
   const [vistaUser, setVistaUser] = useState<AdminUserRow | null>(null);
@@ -77,6 +79,7 @@ export default function UsersTab({ onToast }: UsersTabProps) {
     try {
       const res = await callAdminUsers<{ users: AdminUserRow[] }>('list');
       setUsers(res.users || []);
+      return res.users || [];
     } catch (e: any) {
       onToast(e.message || 'No se pudieron cargar los usuarios.', 'error');
     } finally {
@@ -122,6 +125,7 @@ export default function UsersTab({ onToast }: UsersTabProps) {
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           <button onClick={loadUsers} disabled={loading} className={secondaryBtn} title="Actualizar"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button onClick={() => setShowCargaMasiva(true)} disabled={loading} className={secondaryBtn}><Upload className="w-4 h-4" /> Carga masiva</button>
           <button onClick={() => setShowCreate(true)} className={primaryBtn}><UserPlus className="w-4 h-4" /> Nuevo usuario</button>
         </div>
       </div>
@@ -217,6 +221,7 @@ export default function UsersTab({ onToast }: UsersTabProps) {
         </table>
       </div>
 
+      {showCargaMasiva && <CargaMasivaUsuariosModal users={users} onToast={onToast} onDone={loadUsers} onClose={() => setShowCargaMasiva(false)} />}
       {showCreate && (
         <UserFormModal
           onClose={() => setShowCreate(false)}
