@@ -2360,7 +2360,7 @@ export default function QuoteReviewScreen({ quoteData, editedQuoteData, rawRespo
                 className="px-5 py-3 border border-[#E5E5E5] text-[#444444] rounded-lg hover:bg-white transition-colors"
                 style={{ fontSize: 14, fontWeight: 600 }}
               >
-                \u2190 Inicio
+                ← Inicio
               </button>
             </div>
           </div>

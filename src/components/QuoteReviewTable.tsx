@@ -845,7 +845,7 @@ export default function QuoteReviewTable({
                               <button
                                 onClick={() => onEditMotivo(index)}
                                 className="inline-flex items-center px-2 py-1.5 border border-[#E5E5E5] text-[#747474] rounded-md hover:bg-[#EAF5FE] hover:text-[#0176D3] hover:border-[#0176D3] transition-colors"
-                                title="Motivo de eliminaci\u00f3n"
+                                title="Motivo de eliminación"
                               >
                                 <Tag className="w-3.5 h-3.5" />
                               </button>
@@ -907,7 +907,7 @@ export default function QuoteReviewTable({
                               onClick={() => onIgnore(index)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#E5E5E5] text-[#747474] rounded-md hover:bg-[#FEDED7] hover:text-[#BA0517] hover:border-[#BA0517] transition-colors"
                               style={{ fontSize: 11, fontWeight: 600 }}
-                              title="Eliminar l\u00ednea"
+                              title="Eliminar línea"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               Eliminar
@@ -971,7 +971,7 @@ export default function QuoteReviewTable({
                                   onClick={() => onIgnore(index)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#E5E5E5] text-[#747474] rounded-md hover:bg-[#FEDED7] hover:text-[#BA0517] hover:border-[#BA0517] transition-colors"
                                   style={{ fontSize: 11, fontWeight: 600 }}
-                                  title="Eliminar l\u00ednea"
+                                  title="Eliminar línea"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   Eliminar

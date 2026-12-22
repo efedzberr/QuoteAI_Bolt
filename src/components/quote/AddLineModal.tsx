@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { X, Search, Loader2, PackagePlus } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { escapeIlikeTerm } from '../../lib/productDatabase';
@@ -51,6 +51,14 @@ export default function AddLineModal({ open, onClose, onLineAdded, title = 'Agre
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
   const reqIdRef = useRef(0);
+  const prefillData = useMemo<PrefillData | null>(
+    () => sourceLineData ? {
+      originalText: sourceLineData.originalText,
+      quantity: sourceLineData.quantity,
+      unitOfMeasure: sourceLineData.unitOfMeasure,
+    } : null,
+    [sourceLineData?.originalText, sourceLineData?.quantity, sourceLineData?.unitOfMeasure],
+  );
 
   useEffect(() => {
     if (open && tab === 'search') {
@@ -377,11 +385,7 @@ export default function AddLineModal({ open, onClose, onLineAdded, title = 'Agre
         open={showCreate}
         onClose={() => setShowCreate(false)}
         onProductCreated={handleProductCreated}
-        prefillData={sourceLineData ? {
-          originalText: sourceLineData.originalText,
-          quantity: sourceLineData.quantity,
-          unitOfMeasure: sourceLineData.unitOfMeasure,
-        } : null}
+        prefillData={prefillData}
       />
     </>
   );

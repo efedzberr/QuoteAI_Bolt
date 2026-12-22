@@ -114,7 +114,7 @@ export default function EliminarLineaModal({
             <textarea
               value={comentario}
               onChange={(e) => { if (e.target.value.length <= 300) setComentario(e.target.value); }}
-              placeholder="Raz\u00f3n adicional..."
+              placeholder="Razón adicional..."
               className="w-full border border-[#E5E5E5] rounded-lg px-3 py-2.5 text-sm resize-none focus:outline-none focus:border-[#0176D3] focus:ring-2 focus:ring-[#EAF5FE]"
               rows={2}
             />

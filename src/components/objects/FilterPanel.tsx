@@ -212,7 +212,7 @@ function SuggestedTextInput({ value, onChange, fieldKey, className }: { value: s
     <>
       <input value={value} onChange={e => onChange(e.target.value)} list={listId} className={className} placeholder="Valor" />
       <datalist id={listId}>
-        {units.map(u => <option key={u.unidad} value={u.unidad}>{u.unidad} \u00b7 {u.productos} productos</option>)}
+        {units.map(u => <option key={u.unidad} value={u.unidad}>{u.unidad} · {u.productos} productos</option>)}
       </datalist>
     </>
   );

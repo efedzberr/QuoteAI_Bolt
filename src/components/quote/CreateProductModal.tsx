@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { X, ChevronDown, ChevronRight, AlertTriangle, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { escapeIlikeTerm } from '../../lib/productDatabase';
@@ -97,8 +97,10 @@ export default function CreateProductModal({ open, onClose, onProductCreated, pr
     setDuplicate(null);
   }, []);
 
+  const estabaAbierto = useRef(false);
+
   useEffect(() => {
-    if (open && prefillData) {
+    if (open && !estabaAbierto.current && prefillData) {
       const text = prefillData.originalText || '';
       setDescripcionLarga(text);
       setDescripcionCorta(truncateAtWord(text, 80));
@@ -112,6 +114,7 @@ export default function CreateProductModal({ open, onClose, onProductCreated, pr
       setErrors({});
       setDuplicate(null);
     }
+    estabaAbierto.current = open;
   }, [open, prefillData]);
 
   const handleClose = useCallback(() => {

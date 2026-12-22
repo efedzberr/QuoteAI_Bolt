@@ -152,7 +152,7 @@ export default function RecordFormModal({ def, row, onClose, onSaved }: Props) {
                   />
                   {f.suggestions === 'unidades_catalogo' && (
                     <datalist id={`sug-form-${f.key}`}>
-                      {unidades.map(u => <option key={u.unidad} value={u.unidad}>{u.unidad} \u00b7 {u.productos} productos</option>)}
+                      {unidades.map(u => <option key={u.unidad} value={u.unidad}>{u.unidad} · {u.productos} productos</option>)}
                     </datalist>
                   )}
                 </>
