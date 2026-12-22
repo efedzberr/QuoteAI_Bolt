@@ -10,6 +10,7 @@ import ClientesScreen from './components/ClientesScreen';
 import CatalogScreen from './components/CatalogScreen';
 import AuthScreen from './components/AuthScreen';
 import SetPasswordScreen from './components/SetPasswordScreen';
+import CambiarPasswordTemporalScreen from './components/CambiarPasswordTemporalScreen';
 import ConfirmLinkScreen from './components/ConfirmLinkScreen';
 import JobProgressScreen from './components/JobProgressScreen';
 import AppLayout from './components/layout/AppLayout';
@@ -200,6 +201,8 @@ function App() {
   // Evita que el evento PASSWORD_RECOVERY vuelva a pedir la contrasena despues de definirla
   const passwordDoneRef = useRef(false);
   const [mfaStatus, setMfaStatus] = useState<'loading' | 'aal2' | 'needs_enroll' | 'needs_verify' | 'exento'>('loading');
+  const [pwdTemporal, setPwdTemporal] = useState<'loading' | 'si' | 'no'>('loading');
+  const [pwdUsuario, setPwdUsuario] = useState<string | null>(null);
   const [mfaExentoHasta, setMfaExentoHasta] = useState<string | null>(null);
   const [mfaNextLevel, setMfaNextLevel] = useState<'aal1' | 'aal2' | null>(null);
 
@@ -245,6 +248,28 @@ function App() {
     window.addEventListener('mfa:configurar', handler);
     return () => window.removeEventListener('mfa:configurar', handler);
   }, [mfaNextLevel]);
+
+  useEffect(() => {
+    const usuarioId = auth.user?.id;
+    if (!usuarioId) { setPwdUsuario(null); setPwdTemporal('loading'); return; }
+    if (needsPasswordSet || (mfaStatus !== 'aal2' && mfaStatus !== 'exento') || pwdUsuario === usuarioId) return;
+    let vigente = true;
+    setPwdTemporal('loading');
+    const revisar = async () => {
+      let resultado: 'si' | 'no' = 'no';
+      try {
+        const { data: vista } = await supabase.rpc('vista_actual');
+        if (!vista) {
+          const { data, error } = await supabase.rpc('debo_cambiar_password');
+          if (error) console.warn('[password] No se pudo revisar la contraseña temporal.', error);
+          else if (data === true) resultado = 'si';
+        }
+      } catch (cause) { console.warn('[password] No se pudo revisar la contraseña temporal.', cause); }
+      if (vigente) { setPwdUsuario(usuarioId); setPwdTemporal(resultado); }
+    };
+    void revisar();
+    return () => { vigente = false; };
+  }, [auth.user?.id, mfaStatus, needsPasswordSet, pwdUsuario]);
 
   // Detect invite/recovery flow from URL hash or query params
   useEffect(() => {
@@ -916,6 +941,18 @@ function App() {
         onSkip={mfaExentoHasta ? () => setMfaStatus('exento') : undefined}
       />
     );
+  }
+
+  if (pwdTemporal === 'loading' || pwdUsuario !== auth.user?.id) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F3F3F3]">
+        <div className="text-gray-500 font-medium">Cargando...</div>
+      </div>
+    );
+  }
+
+  if (pwdTemporal === 'si') {
+    return <CambiarPasswordTemporalScreen onDone={() => setPwdTemporal('no')} />;
   }
 
   const handleLayoutNavigate = (section: string) => {

@@ -1,10 +1,22 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, X, UserPlus, Shield, Ban, CheckCircle, KeyRound, MoreHorizontal, Users, Trash2, Pencil, Mail, Copy, Loader2, RefreshCw, Smartphone, Eye, ShieldOff, ShieldCheck, Upload } from 'lucide-react';
 import CargaMasivaUsuariosModal from './CargaMasivaUsuariosModal';
+import PasswordTemporalLoteModal from './PasswordTemporalLoteModal';
+import { supabase } from '../../lib/supabase';
 import { iniciarVistaComo } from '../../lib/vistaComo';
 import { useAuth } from '../../hooks/useAuth';
 import { callAdminUsers, type AdminUserRow, type LinkResult } from '../../lib/adminUsers';
 import { fetchPerfiles, fetchRoles, type Perfil, type Rol } from '../../lib/seguridad';
+
+const VISTAS_USUARIOS = ['Todos', 'Activos', 'Pendientes', 'Inactivos', 'Sin 2FA'] as const;
+type VistaUsuarios = typeof VISTAS_USUARIOS[number];
+function enVistaUsuario(u: AdminUserRow, vista: VistaUsuarios): boolean {
+  if (vista === 'Activos') return u.is_active && !!u.last_sign_in_at;
+  if (vista === 'Pendientes') return u.is_active && !u.last_sign_in_at;
+  if (vista === 'Inactivos') return !u.is_active;
+  if (vista === 'Sin 2FA') return u.is_active && !u.mfa_enrolled;
+  return true;
+}
 
 interface UsersTabProps {
   onToast: (message: string, type: 'success' | 'error') => void;
@@ -55,6 +67,12 @@ export default function UsersTab({ onToast }: UsersTabProps) {
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [vista, setVista] = useState<VistaUsuarios>('Todos');
+  const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set());
+  const [temporales, setTemporales] = useState<Set<string>>(new Set());
+  const [fechasTemporales, setFechasTemporales] = useState<Map<string, string>>(new Map());
+  const [showPasswordLote, setShowPasswordLote] = useState(false);
+  const seleccionarTodosRef = useRef<HTMLInputElement>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showCargaMasiva, setShowCargaMasiva] = useState(false);
   const [editUser, setEditUser] = useState<AdminUserRow | null>(null);
@@ -76,6 +94,19 @@ export default function UsersTab({ onToast }: UsersTabProps) {
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
+    const cargarTemporales = async () => {
+      try {
+        const { data, error } = await supabase.rpc('usuarios_password_temporal');
+        if (error) throw error;
+        const registros = Array.isArray(data) ? data as { user_id: string; marcado_at: string }[] : [];
+        setTemporales(new Set(registros.map(r => r.user_id)));
+        setFechasTemporales(new Map(registros.map(r => [r.user_id, r.marcado_at])));
+      } catch (cause) {
+        console.warn('[usuarios] No se pudieron consultar las contraseñas temporales.', cause);
+        setTemporales(new Set()); setFechasTemporales(new Map());
+      }
+    };
+    const consultaTemporales = cargarTemporales();
     try {
       const res = await callAdminUsers<{ users: AdminUserRow[] }>('list');
       setUsers(res.users || []);
@@ -83,6 +114,7 @@ export default function UsersTab({ onToast }: UsersTabProps) {
     } catch (e: any) {
       onToast(e.message || 'No se pudieron cargar los usuarios.', 'error');
     } finally {
+      await consultaTemporales;
       setLoading(false);
     }
   }, [onToast]);
@@ -96,9 +128,18 @@ export default function UsersTab({ onToast }: UsersTabProps) {
   }, []);
 
   const q = search.trim().toLowerCase();
-  const filtered = q
-    ? users.filter(u => (u.full_name || '').toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || (u.salesforce_id || '').toLowerCase().includes(q))
-    : users;
+  const filtered = users.filter(u => enVistaUsuario(u, vista) && (!q || (u.full_name || '').toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || (u.salesforce_id || '').toLowerCase().includes(q)));
+  const visiblesSeleccionables = filtered.filter(u => u.id !== me?.id);
+  const visiblesSeleccionados = visiblesSeleccionables.filter(u => seleccionados.has(u.id)).length;
+  const todosSeleccionados = visiblesSeleccionables.length > 0 && visiblesSeleccionados === visiblesSeleccionables.length;
+  useEffect(() => {
+    if (seleccionarTodosRef.current) seleccionarTodosRef.current.indeterminate = visiblesSeleccionados > 0 && !todosSeleccionados;
+  }, [visiblesSeleccionados, todosSeleccionados]);
+  const cambiarSeleccion = (id: string) => setSeleccionados(prev => {
+    const siguiente = new Set(prev);
+    if (siguiente.has(id)) siguiente.delete(id); else siguiente.add(id);
+    return siguiente;
+  });
 
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
@@ -135,10 +176,15 @@ export default function UsersTab({ onToast }: UsersTabProps) {
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por nombre, correo o ID Salesforce…" className={`${field} pl-9`} />
       </div>
 
+      <div className="mb-4 flex overflow-x-auto border-b border-rule" role="tablist" aria-label="Estado de usuarios">
+        {VISTAS_USUARIOS.map(v => <button key={v} role="tab" aria-selected={vista === v} onClick={() => setVista(v)} className={`whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold ${vista === v ? 'border-brand text-brand' : 'border-transparent text-ink-soft hover:text-brand'}`}>{v} ({users.filter(u => enVistaUsuario(u, v)).length})</button>)}
+      </div>
+      {seleccionados.size > 0 && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-brand-soft p-4 text-sm text-brand-deep"><strong>{seleccionados.size} seleccionados</strong><button className={secondaryBtn} onClick={() => setShowPasswordLote(true)}><KeyRound className="h-4 w-4" /> Asignar contraseña temporal</button><button className="font-semibold hover:underline" onClick={() => setSeleccionados(new Set())}>Limpiar selección</button></div>}
       <div className="border border-rule rounded-card overflow-visible">
         <table className="w-full text-sm">
           <thead className="bg-rule-soft border-b border-rule">
             <tr>
+              <th className="px-3 py-2.5 w-10"><input ref={seleccionarTodosRef} type="checkbox" aria-label="Seleccionar todos los usuarios visibles" checked={todosSeleccionados} disabled={!visiblesSeleccionables.length} onChange={() => setSeleccionados(prev => { const siguiente = new Set(prev); visiblesSeleccionables.forEach(u => { if (todosSeleccionados) siguiente.delete(u.id); else siguiente.add(u.id); }); return siguiente; })} className="h-4 w-4 accent-[#0176D3]" /></th>
               <th className="text-left px-4 py-2.5 text-xs font-semibold text-ink-soft uppercase tracking-wider">Usuario</th>
               <th className="text-left px-4 py-2.5 text-xs font-semibold text-ink-soft uppercase tracking-wider">Teléfono</th>
               <th className="text-left px-4 py-2.5 text-xs font-semibold text-ink-soft uppercase tracking-wider">ID Salesforce</th>
@@ -152,14 +198,15 @@ export default function UsersTab({ onToast }: UsersTabProps) {
           </thead>
           <tbody>
             {loading && users.length === 0 ? (
-              <tr><td colSpan={9} className="px-4 py-8 text-center text-ink-faint">Cargando…</td></tr>
+              <tr><td colSpan={10} className="px-4 py-8 text-center text-ink-faint">Cargando…</td></tr>
             ) : filtered.length === 0 ? (
-              <tr><td colSpan={9} className="px-4 py-8 text-center text-ink-faint">{q ? `Sin resultados para "${search}".` : 'Aún no hay usuarios.'}</td></tr>
+              <tr><td colSpan={10} className="px-4 py-8 text-center text-ink-faint">No hay usuarios en esta vista.</td></tr>
             ) : filtered.map(u => {
               const pending = !u.last_sign_in_at;
               const isMe = me?.id === u.id;
               return (
                 <tr key={u.id} className="border-b border-rule-soft hover:bg-rule-soft/50">
+                  <td className="px-3 py-3"><input type="checkbox" checked={seleccionados.has(u.id)} disabled={isMe} title={isMe ? 'No puedes asignarte una contraseña temporal a ti mismo.' : undefined} aria-label={`Seleccionar a ${u.full_name || u.email}`} onChange={() => cambiarSeleccion(u.id)} className="h-4 w-4 accent-[#0176D3]" /></td>
                   <td className="px-4 py-3">
                     <div className="font-semibold text-ink">{u.full_name || '—'}{isMe && <span className="ml-2 text-[10px] font-semibold text-brand bg-brand-soft px-1.5 py-px rounded-full">Tú</span>}</div>
                     <div className="text-xs text-ink-faint">{u.email}</div>
@@ -178,6 +225,7 @@ export default function UsersTab({ onToast }: UsersTabProps) {
                       : pending
                         ? <span className="text-xs font-semibold text-warn bg-warn-soft px-2 py-0.5 rounded-full">Pendiente</span>
                         : <span className="text-xs font-semibold text-good bg-good-soft px-2 py-0.5 rounded-full">Activo</span>}
+                    {temporales.has(u.id) && <span className="mt-1 inline-block rounded-full bg-warn-soft px-2 py-0.5 text-[10px] font-semibold text-warn" title={`Aún no cambia la contraseña temporal asignada el ${new Date(fechasTemporales.get(u.id) || '').toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' })}`}>Contraseña temporal</span>}
                   </td>
                   <td className="px-4 py-3">
                     {u.mfa_exento_hasta ? (
@@ -221,6 +269,7 @@ export default function UsersTab({ onToast }: UsersTabProps) {
         </table>
       </div>
 
+      {showPasswordLote && <PasswordTemporalLoteModal users={users.filter(u => seleccionados.has(u.id) && u.id !== me?.id)} onClose={() => setShowPasswordLote(false)} onDone={async () => { await loadUsers(); setSeleccionados(new Set()); }} onToast={onToast} />}
       {showCargaMasiva && <CargaMasivaUsuariosModal users={users} onToast={onToast} onDone={loadUsers} onClose={() => setShowCargaMasiva(false)} />}
       {showCreate && (
         <UserFormModal
@@ -334,6 +383,10 @@ export default function UsersTab({ onToast }: UsersTabProps) {
                     run(`pwd-${u.id}`, async () => {
                       const res = await callAdminUsers('reset_password', { user_id: u.id, password: resetPwdCustom || null }) as { email: string; temp_password: string };
                       setResetPwdResult({ email: res.email, temp_password: res.temp_password });
+                      try {
+                        const { error } = await supabase.rpc('marcar_password_temporal', { p_user_ids: [u.id] });
+                        if (error) console.warn('[usuarios] No se pudo activar el cambio obligatorio.', error);
+                      } catch (cause) { console.warn('[usuarios] No se pudo activar el cambio obligatorio.', cause); }
                     });
                   }}
                 >
