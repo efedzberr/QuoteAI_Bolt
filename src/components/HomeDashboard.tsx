@@ -219,6 +219,8 @@ function HomeDashboard({ onNewQuote, onOpenAdmin, onOpenCatalog, onResumeJob, on
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loadingRef = useRef(false);
   const seqRef = useRef(0);
+  // true mientras alguna cotización de la lista se está procesando: decide cada cuánto se recarga el tablero
+  const enProcesoRef = useRef(false);
 
   const loadJobs = async () => {
     if (loadingRef.current) return;
@@ -246,6 +248,11 @@ function HomeDashboard({ onNewQuote, onOpenAdmin, onOpenCatalog, onResumeJob, on
       }
       if (mySeq !== seqRef.current) return;
 
+      // Recarga rápida solo si alguna cotización de la lista avanzó en los últimos 10 minutos
+      // (una cotización atorada en "Procesando" no debe dejar el tablero recargando rápido para siempre)
+      enProcesoRef.current = data.some(
+        (j) => isProcessingStage(j.status) && Date.now() - new Date(j.updated_at).getTime() < 10 * 60 * 1000
+      );
       setJobs(data);
       setTotalCotizaciones(total);
       setTotalGeneradas(generadas);
@@ -259,10 +266,32 @@ function HomeDashboard({ onNewQuote, onOpenAdmin, onOpenCatalog, onResumeJob, on
     }
   };
 
+  // Recarga del tablero. Antes: cada 3 segundos, siempre, y cada recarga lanza unas 23 consultas
+  // por usuario. Ahora: cada 60 segundos; cada 10 segundos solo mientras alguna cotización de la
+  // lista se está procesando (para que avance su barra); nunca con la pestaña oculta; y de
+  // inmediato cuando el usuario regresa a la pestaña.
   useEffect(() => {
-    loadJobs();
-    pollRef.current = setInterval(loadJobs, 3000);
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    const RECARGA_NORMAL_MS = 60000;
+    const RECARGA_EN_PROCESO_MS = 10000;
+    let cancelado = false;
+    const visible = () => document.visibilityState === 'visible';
+
+    const programar = () => {
+      if (cancelado) return;
+      pollRef.current = setTimeout(async () => {
+        if (visible()) await loadJobs();
+        programar();
+      }, enProcesoRef.current ? RECARGA_EN_PROCESO_MS : RECARGA_NORMAL_MS);
+    };
+    const alVolverALaPestana = () => { if (visible()) loadJobs(); };
+
+    loadJobs().then(programar);
+    document.addEventListener('visibilitychange', alVolverALaPestana);
+    return () => {
+      cancelado = true;
+      if (pollRef.current) clearTimeout(pollRef.current);
+      document.removeEventListener('visibilitychange', alVolverALaPestana);
+    };
   }, []);
 
   const isGenerada = (s: JobStatus) => s === 'pdf_generado';
